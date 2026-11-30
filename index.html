@@ -6355,21 +6355,174 @@ window.showCustomerHistory = function(custId){
   state.historyCustomerId = String(custId);
   navigate('customer-history');
 };
+
+function chDateFmt(ts){
+  if(!ts) return '—';
+  try{ return new Date(ts).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}); }catch(e){return ts;}
+}
+
+window.showAddCustNoteModal = function(custId, custName){
+  showModal('📝 Add Note for '+custName,
+    '<div class="form-group"><label>Date</label><input type="date" id="ch-note-date" value="'+today()+'"></div>'+
+    '<div class="form-group"><label>Note / Remark <span style="color:var(--red-400)">*</span></label>'+
+    '<textarea id="ch-note-content" rows="4" style="width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--border);font-size:13px;resize:vertical" placeholder="e.g. Customer called regarding delivery delay, promised payment by Friday..."></textarea></div>'+
+    '<div class="form-group"><label>Category</label>'+
+    '<select id="ch-note-cat" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--border);font-size:13px">'+
+    '<option value="General">General Remark</option>'+
+    '<option value="Payment">Payment Related</option>'+
+    '<option value="Delivery">Delivery Related</option>'+
+    '<option value="Complaint">Complaint / Issue</option>'+
+    '<option value="Followup">Follow-up Required</option>'+
+    '</select></div>',
+    '<button class="btn btn-primary" onclick="saveCustNote(\''+custId+'\',\''+custName+'\')">Save Note</button>'+
+    '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>'
+  );
+};
+
+window.saveCustNote = async function(custId, custName){
+  var content = (document.getElementById('ch-note-content')||{}).value||'';
+  var noteDate = (document.getElementById('ch-note-date')||{}).value||today();
+  var cat = (document.getElementById('ch-note-cat')||{}).value||'General';
+  if(!content.trim()){alert('Please enter a note.');return;}
+  var note = {
+    title: '['+cat+'] '+custName,
+    type: 'text',
+    content: content.trim(),
+    noteDate: noteDate,
+    custId: String(custId),
+    custName: custName,
+    category: cat,
+    createdAt: nowISO()
+  };
+  try{
+    var saved = await apiCall('/api/notes','POST',note);
+    state.notes.push(saved);
+    closeModal();
+    renderPage();
+  }catch(e){alert('Failed to save note: '+e.message);}
+};
+
+window.deleteCustNote = async function(noteId){
+  if(!confirm('Delete this note?')) return;
+  try{
+    await apiCall('/api/notes/'+noteId,'DELETE');
+    state.notes = state.notes.filter(function(n){return String(n.id)!==String(noteId);});
+    renderPage();
+  }catch(e){alert('Failed to delete note: '+e.message);}
+};
+
+window.printCustomerHistory = function(custId){
+  var customers = (state.customers||[]);
+  var cust = customers.find(function(c){return String(c.id)===String(custId);})||null;
+  if(!cust){alert('Customer not found');return;}
+  var orders = (state.customerOrders||[]).filter(function(o){return String(o.custId)===String(custId);})
+    .slice().sort(function(a,b){return (b.createdAt||b.id||0)>(a.createdAt||a.id||0)?1:-1;});
+  var invoices = (state.invoices||[]).filter(function(i){return String(i.custId)===String(custId);})
+    .slice().sort(function(a,b){return (b.createdAt||b.id||0)>(a.createdAt||a.id||0)?1:-1;});
+  var custNotes = (state.notes||[]).filter(function(n){return String(n.custId)===String(custId);})
+    .slice().sort(function(a,b){return (b.createdAt||b.noteDate||0)>(a.createdAt||a.noteDate||0)?1:-1;});
+
+  var totalInvoiced = invoices.reduce(function(s,i){return s+getInvoiceGrand(i);},0);
+  var totalPaid = invoices.reduce(function(s,i){return s+(parseFloat(i.paid)||0);},0);
+  var totalDue = getCustomerTotalDue(custId);
+  var totalOrders = orders.length;
+
+  var orderRows = orders.map(function(o,idx){
+    var items=(o.items||[]).map(function(it){return (it.productName||it.product||'Item')+(it.qty?' × '+it.qty:'');}).join(', ')||'—';
+    var statusLabel = o.status==='confirmed'?'Confirmed':o.status==='invoiced'?'Invoiced':o.status==='cancelled'?'Cancelled':'Pending';
+    return '<tr style="'+(idx%2===0?'':'background:#f9f9f6;')+'">'+
+      '<td>'+(idx+1)+'</td><td>Order #'+o.id+'</td><td>'+chDateFmt(o.createdAt)+'</td>'+
+      '<td>'+items+'</td><td>'+statusLabel+'</td><td>'+(o.notes||'—')+'</td></tr>';
+  }).join('');
+
+  var invoiceRows = invoices.map(function(inv,idx){
+    var grand=getInvoiceGrand(inv);
+    var paid=parseFloat(inv.paid)||0;
+    var balance=Math.max(0,grand-paid);
+    var cancelled=inv.status==='cancelled';
+    var statusLabel=cancelled?'Cancelled':paid>=grand?'Fully Paid':paid>0?'Partially Paid':'Unpaid';
+    var cfLabel = inv.isCarryForward?' (Balance Carried Forward)':'';
+    return '<tr style="'+(idx%2===0?'':'background:#f9f9f6;')+'">'+
+      '<td>'+(idx+1)+'</td><td>Invoice #'+inv.id+cfLabel+'</td><td>'+chDateFmt(inv.date||inv.createdAt)+'</td>'+
+      '<td style="text-align:right">₹'+fmt(grand)+'</td>'+
+      '<td style="text-align:right">₹'+fmt(paid)+'</td>'+
+      '<td style="text-align:right">'+(cancelled?'—':'₹'+fmt(balance))+'</td>'+
+      '<td>'+statusLabel+'</td></tr>';
+  }).join('');
+
+  var noteRows = custNotes.map(function(n,idx){
+    return '<tr style="'+(idx%2===0?'':'background:#f9f9f6;')+'">'+
+      '<td>'+(n.noteDate||'—')+'</td><td>'+(n.category||'General')+'</td>'+
+      '<td style="white-space:pre-wrap">'+((n.content||'').replace(/</g,'&lt;'))+'</td></tr>';
+  }).join('');
+
+  var html='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Customer History — '+cust.name+'</title><style>'+
+    'body{font-family:Arial,sans-serif;font-size:12px;color:#222;margin:0;padding:24px;}'+
+    'h1{font-size:20px;color:#27500A;margin:0 0 4px}'+
+    'h2{font-size:14px;color:#27500A;margin:18px 0 8px;border-bottom:2px solid #27500A;padding-bottom:4px;}'+
+    '.header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;padding-bottom:14px;border-bottom:2px solid #27500A;}'+
+    '.meta{font-size:11px;color:#555;line-height:1.8;}'+
+    '.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px;}'+
+    '.sum-box{border:1px solid #ccc;border-radius:6px;padding:10px;text-align:center;}'+
+    '.sum-label{font-size:10px;text-transform:uppercase;color:#888;margin-bottom:4px;}'+
+    '.sum-val{font-size:16px;font-weight:700;color:#27500A;}'+
+    'table{width:100%;border-collapse:collapse;margin-bottom:16px;font-size:11px;}'+
+    'thead th{background:#27500A;color:#fff;padding:7px 9px;text-align:left;}'+
+    'tbody td{padding:6px 9px;border-bottom:1px solid #eee;vertical-align:top;}'+
+    '.no-print{position:fixed;bottom:20px;right:20px;background:#27500A;color:#fff;border:none;padding:12px 22px;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.2);}'+
+    '@media print{.no-print{display:none;}}'+
+    '</style></head><body>'+
+    '<button class="no-print" onclick="window.print()">🖨️ Print / Save PDF</button>'+
+    '<div class="header">'+
+      '<div><h1>Customer History Report</h1><div style="font-size:13px;color:#555;">Pranita Paper Plates — Adhikary Manufacturer\'s and Suppliers</div></div>'+
+      '<div style="text-align:right;font-size:11px;color:#555">Generated: '+new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'long',year:'numeric'})+'</div>'+
+    '</div>'+
+    '<div class="meta">'+
+      '<strong style="font-size:15px;">'+cust.name+'</strong><br>'+
+      (cust.phone?'Phone: '+cust.phone+'<br>':'')+
+      (cust.email?'Email: '+cust.email+'<br>':'')+
+      (cust.address?'Address: '+cust.address+'<br>':'')+
+      (cust.gstin?'GSTIN: '+cust.gstin+'<br>':'')+
+    '</div>'+
+    '<div class="summary" style="margin-top:16px">'+
+      '<div class="sum-box"><div class="sum-label">Total Orders</div><div class="sum-val">'+totalOrders+'</div></div>'+
+      '<div class="sum-box"><div class="sum-label">Total Invoiced</div><div class="sum-val">₹'+fmt(totalInvoiced)+'</div></div>'+
+      '<div class="sum-box"><div class="sum-label">Total Paid</div><div class="sum-val" style="color:#2d7a2d">₹'+fmt(totalPaid)+'</div></div>'+
+      '<div class="sum-box" style="border-color:'+(totalDue>0?'#c0392b':'#ccc')+';"><div class="sum-label">Amount Due</div><div class="sum-val" style="color:'+(totalDue>0?'#c0392b':'#2d7a2d')+'">₹'+fmt(totalDue)+'</div></div>'+
+    '</div>'+
+    '<h2>Orders ('+totalOrders+')</h2>'+
+    (orders.length===0?'<p style="color:#888;font-style:italic">No orders on record.</p>':
+    '<table><thead><tr><th>#</th><th>Order</th><th>Date</th><th>Items Ordered</th><th>Status</th><th>Notes</th></tr></thead><tbody>'+orderRows+'</tbody></table>')+
+    '<h2>Invoices &amp; Payments ('+invoices.length+')</h2>'+
+    (invoices.length===0?'<p style="color:#888;font-style:italic">No invoices on record.</p>':
+    '<table><thead><tr><th>#</th><th>Invoice</th><th>Date</th><th style="text-align:right">Total Amount</th><th style="text-align:right">Amount Paid</th><th style="text-align:right">Balance Due</th><th>Payment Status</th></tr></thead><tbody>'+invoiceRows+'</tbody></table>')+
+    (custNotes.length>0?
+    '<h2>Admin Notes &amp; Remarks ('+custNotes.length+')</h2>'+
+    '<table><thead><tr><th style="width:90px">Date</th><th style="width:110px">Category</th><th>Note / Remark</th></tr></thead><tbody>'+noteRows+'</tbody></table>':'')+
+    '</body></html>';
+
+  var w=window.open('','_blank');
+  if(w){w.document.write(html);w.document.close();}
+};
+
 function renderCustomerHistory(){
   var customers = (state.customers||[]).slice().sort(function(a,b){return (a.name||'').localeCompare(b.name||'');});
   var selId = state.historyCustomerId || (customers[0]?String(customers[0].id):'');
   var cust = customers.find(function(c){return String(c.id)===selId;})||null;
 
-  // --- Selector ---
+  // --- Selector + action buttons ---
   var selectorHTML = '<div class="card" style="margin-bottom:16px;padding:16px 20px">'+
     '<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">'+
-    '<div style="font-weight:700;font-size:15px;min-width:120px">Select Customer</div>'+
+    '<div style="font-weight:700;font-size:15px;min-width:120px;white-space:nowrap">Select Customer</div>'+
     '<select style="flex:1;min-width:200px;max-width:360px;padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text1);font-size:14px" '+
       'onchange="state.historyCustomerId=this.value;renderPage()">'+
       customers.map(function(c){
         return '<option value="'+c.id+'"'+(String(c.id)===selId?' selected':'')+'>'+c.name+(c.phone?' — '+c.phone:'')+'</option>';
       }).join('')+
     '</select>'+
+    (cust?
+      '<button class="btn btn-sm" style="background:#6c47d4;color:#fff;white-space:nowrap" onclick="showAddCustNoteModal(\''+cust.id+'\',\''+((cust.name||'').replace(/'/g,'\\\''))+'\')">📝 Add Note</button>'+
+      '<button class="btn btn-sm" style="background:#c0392b;color:#fff;white-space:nowrap" onclick="printCustomerHistory(\''+cust.id+'\')">🖨️ PDF / Print</button>':'')+
     '</div></div>';
 
   if(!cust){
@@ -6379,22 +6532,23 @@ function renderCustomerHistory(){
   }
 
   // --- Customer info card ---
-  var statusColor = cust.status==='active'?'var(--success)':cust.status==='inactive'?'var(--danger)':'var(--text3)';
+  var custStatus = getCustStatus(cust.id);
+  var custStatusLabel = custStatus==='new'?'New (No Invoice Yet)':custStatus==='confirmed'?'Confirmed (Invoice Generated)':custStatus==='existing'?'Existing Customer':custStatus==='repetitive'?'Repetitive Customer':'—';
+  var custStatusColor = custStatus==='confirmed'||custStatus==='existing'||custStatus==='repetitive'?'var(--success)':custStatus==='new'?'var(--warning)':'var(--text3)';
   var infoHTML = '<div class="card" style="margin-bottom:16px;padding:18px 20px">'+
     '<div style="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start">'+
       '<div style="flex:1;min-width:200px">'+
-        '<div style="font-size:18px;font-weight:800;color:var(--text1);margin-bottom:4px">'+cust.name+'</div>'+
-        (cust.phone?'<div style="color:var(--text2);font-size:13px">📞 '+cust.phone+'</div>':'')+
-        (cust.email?'<div style="color:var(--text2);font-size:13px">✉️ '+cust.email+'</div>':'')+
-        (cust.address?'<div style="color:var(--text2);font-size:13px;margin-top:4px">📍 '+cust.address+'</div>':'')+
-      '</div>'+
-      '<div style="display:flex;gap:12px;flex-wrap:wrap">'+
-        '<div style="text-align:center;min-width:80px">'+
-          '<div style="font-size:11px;color:var(--text3);margin-bottom:3px">STATUS</div>'+
-          '<span style="background:'+statusColor+';color:#fff;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;text-transform:uppercase">'+
-            (cust.status||'active')+'</span>'+
+        '<div style="font-size:19px;font-weight:800;color:var(--text1);margin-bottom:6px">'+cust.name+'</div>'+
+        '<div style="display:flex;flex-wrap:wrap;gap:12px">'+
+        (cust.phone?'<div style="color:var(--text2);font-size:13px;display:flex;align-items:center;gap:5px">📞 <span>'+cust.phone+'</span></div>':'')+
+        (cust.email?'<div style="color:var(--text2);font-size:13px;display:flex;align-items:center;gap:5px">✉️ <span>'+cust.email+'</span></div>':'')+
         '</div>'+
-        (cust.gstin?'<div style="text-align:center;min-width:80px"><div style="font-size:11px;color:var(--text3);margin-bottom:3px">GSTIN</div><div style="font-size:13px;font-weight:600">'+cust.gstin+'</div></div>':'')+
+        (cust.address?'<div style="color:var(--text2);font-size:12px;margin-top:6px">📍 '+cust.address+'</div>':'')+
+      '</div>'+
+      '<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end">'+
+        '<span style="background:'+custStatusColor+';color:#fff;padding:4px 14px;border-radius:14px;font-size:12px;font-weight:700">'+custStatusLabel+'</span>'+
+        (cust.gstin?'<div style="font-size:12px;color:var(--text2)"><strong>GSTIN:</strong> '+cust.gstin+'</div>':'')+
+        (isAlertCustomer(cust.id)?'<span style="background:#e24b4a;color:#fff;padding:4px 10px;border-radius:12px;font-size:11px;font-weight:700">⚠️ Inactive 15+ Days</span>':'')+
       '</div>'+
     '</div>'+
   '</div>';
@@ -6404,115 +6558,145 @@ function renderCustomerHistory(){
     .slice().sort(function(a,b){return (b.createdAt||b.id||0)>(a.createdAt||a.id||0)?1:-1;});
   var invoices = (state.invoices||[]).filter(function(i){return String(i.custId)===selId;})
     .slice().sort(function(a,b){return (b.createdAt||b.id||0)>(a.createdAt||a.id||0)?1:-1;});
+  var custNotes = (state.notes||[]).filter(function(n){return String(n.custId)===selId;})
+    .slice().sort(function(a,b){return (b.createdAt||b.noteDate||0)>(a.createdAt||a.noteDate||0)?1:-1;});
 
   // --- Compute summary metrics ---
   var totalOrders = orders.length;
   var totalInvoiced = invoices.reduce(function(s,i){return s+getInvoiceGrand(i);},0);
   var totalPaid = invoices.reduce(function(s,i){return s+(parseFloat(i.paid)||0);},0);
-  var totalDue = invoices.reduce(function(s,i){
-    var grand=getInvoiceGrand(i);
-    var paid=parseFloat(i.paid)||0;
-    var cancelled=i.status==='cancelled';
-    return s+(cancelled?0:Math.max(0,grand-paid));
-  },0);
+  var totalDue = getCustomerTotalDue(selId);
 
   var metricsHTML = '<div class="metrics" style="margin-bottom:16px">'+
-    '<div class="metric blue"><div class="metric-label">Total Orders</div><div class="metric-value">'+totalOrders+'</div></div>'+
-    '<div class="metric"><div class="metric-label">Total Invoiced</div><div class="metric-value">₹'+fmt(totalInvoiced)+'</div></div>'+
-    '<div class="metric green"><div class="metric-label">Total Paid</div><div class="metric-value">₹'+fmt(totalPaid)+'</div></div>'+
-    '<div class="metric '+(totalDue>0?'red':'')+'"><div class="metric-label">Outstanding Due</div><div class="metric-value">₹'+fmt(totalDue)+'</div></div>'+
+    '<div class="metric blue"><div class="metric-label">Total Orders</div><div class="metric-value">'+totalOrders+'</div><div class="metric-sub">all time</div></div>'+
+    '<div class="metric"><div class="metric-label">Total Invoiced</div><div class="metric-value">₹'+fmt(totalInvoiced)+'</div><div class="metric-sub">gross billed</div></div>'+
+    '<div class="metric green"><div class="metric-label">Amount Received</div><div class="metric-value">₹'+fmt(totalPaid)+'</div><div class="metric-sub">total collected</div></div>'+
+    '<div class="metric '+(totalDue>0?'red':'green')+'"><div class="metric-label">Balance Due</div><div class="metric-value">₹'+fmt(totalDue)+'</div><div class="metric-sub">'+(totalDue>0?'pending payment':'fully cleared')+'</div></div>'+
   '</div>';
 
   // --- Orders table ---
   var ordersHTML = '<div class="card" style="margin-bottom:16px">'+
-    '<div style="font-size:15px;font-weight:700;padding:14px 18px 10px;border-bottom:1px solid var(--border)">📋 Customer Orders ('+orders.length+')</div>'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px 10px;border-bottom:1px solid var(--border)">'+
+      '<div style="font-size:15px;font-weight:700">📋 Orders Placed ('+orders.length+')</div>'+
+    '</div>'+
     '<div class="table-wrap"><table><thead><tr>'+
-      '<th>#</th><th>Order ID</th><th>Items</th><th>Qty</th><th>Status</th><th>Notes</th><th>Date</th>'+
+      '<th>Sr.</th><th>Order No.</th><th>Order Date</th><th>Items Ordered</th><th>Total Qty</th><th>Order Status</th><th>Delivery Notes</th>'+
     '</tr></thead><tbody>'+
-    (orders.length===0?'<tr><td colspan="7" style="text-align:center;color:var(--text3);padding:24px;font-style:italic">No orders found</td></tr>':
+    (orders.length===0?'<tr><td colspan="7" style="text-align:center;color:var(--text3);padding:28px;font-style:italic">No orders placed by this customer yet</td></tr>':
     orders.map(function(o,idx){
       var items=(o.items||[]);
       var itemStr=items.map(function(it){return (it.productName||it.product||'Item')+(it.qty?' × '+it.qty:'');}).join(', ')||'—';
       var totalQty=items.reduce(function(s,it){return s+(parseFloat(it.qty)||0);},0);
-      var statusCol=o.status==='confirmed'?'var(--success)':o.status==='invoiced'?'var(--primary)':o.status==='cancelled'?'var(--danger)':'var(--text3)';
-      var dateStr=o.createdAt?new Date(o.createdAt).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}):'—';
+      var statusLabel = o.status==='confirmed'?'Confirmed':o.status==='invoiced'?'Invoiced':o.status==='cancelled'?'Cancelled':o.status==='delivered'?'Delivered':'Pending';
+      var statusCol=o.status==='confirmed'||o.status==='delivered'?'var(--success)':o.status==='invoiced'?'var(--primary)':o.status==='cancelled'?'var(--danger)':'var(--warning)';
       return '<tr>'+
         '<td style="color:var(--text3);font-size:12px">'+(idx+1)+'</td>'+
-        '<td><strong>'+o.id+'</strong></td>'+
-        '<td style="max-width:220px;white-space:normal;font-size:12px">'+itemStr+'</td>'+
-        '<td style="text-align:center">'+totalQty+'</td>'+
-        '<td><span style="background:'+statusCol+';color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700;text-transform:uppercase">'+(o.status||'pending')+'</span></td>'+
+        '<td><strong>Order #'+o.id+'</strong></td>'+
+        '<td style="font-size:12px;white-space:nowrap">'+chDateFmt(o.createdAt)+'</td>'+
+        '<td style="max-width:200px;white-space:normal;font-size:12px">'+itemStr+'</td>'+
+        '<td style="text-align:center;font-weight:600">'+(totalQty||'—')+'</td>'+
+        '<td><span style="background:'+statusCol+';color:#fff;padding:3px 10px;border-radius:10px;font-size:11px;font-weight:700">'+statusLabel+'</span></td>'+
         '<td style="font-size:12px;color:var(--text2)">'+(o.notes||'—')+'</td>'+
-        '<td style="font-size:12px;white-space:nowrap">'+dateStr+'</td>'+
       '</tr>';
     }).join(''))+
     '</tbody></table></div></div>';
 
   // --- Invoices table ---
   var invoicesHTML = '<div class="card" style="margin-bottom:16px">'+
-    '<div style="font-size:15px;font-weight:700;padding:14px 18px 10px;border-bottom:1px solid var(--border)">🧾 Invoices & Payments ('+invoices.length+')</div>'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px 10px;border-bottom:1px solid var(--border)">'+
+      '<div style="font-size:15px;font-weight:700">🧾 Invoices & Payments ('+invoices.length+')</div>'+
+      (totalDue>0?'<button class="btn btn-primary btn-sm" onclick="showCustomerPayModal(\''+selId+'\')">💳 Record Payment</button>':
+        '<span style="font-size:12px;color:var(--success);font-weight:600">✓ All Cleared</span>')+
+    '</div>'+
     '<div class="table-wrap"><table><thead><tr>'+
-      '<th>#</th><th>Invoice ID</th><th>Date</th><th>Grand Total</th><th>Paid</th><th>Balance</th><th>Status</th><th>CF?</th>'+
+      '<th>Sr.</th><th>Invoice No.</th><th>Invoice Date</th><th style="text-align:right">Total Amount</th><th style="text-align:right">Amount Paid</th><th style="text-align:right">Balance Due</th><th>Payment Status</th><th>Type</th>'+
     '</tr></thead><tbody>'+
-    (invoices.length===0?'<tr><td colspan="8" style="text-align:center;color:var(--text3);padding:24px;font-style:italic">No invoices found</td></tr>':
+    (invoices.length===0?'<tr><td colspan="8" style="text-align:center;color:var(--text3);padding:28px;font-style:italic">No invoices generated for this customer yet</td></tr>':
     invoices.map(function(inv,idx){
       var grand=getInvoiceGrand(inv);
       var paid=parseFloat(inv.paid)||0;
       var balance=Math.max(0,grand-paid);
       var cancelled=inv.status==='cancelled';
-      var statusLabel=cancelled?'Cancelled':paid>=grand?'Paid':paid>0?'Partial':'Unpaid';
-      var statusCol=cancelled?'var(--text3)':paid>=grand?'var(--success)':paid>0?'var(--warning)':'var(--danger)';
-      var dateStr=inv.createdAt?new Date(inv.createdAt).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}):
-                  inv.date?new Date(inv.date).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}):'—';
+      var statusLabel=cancelled?'Cancelled':paid>=grand&&grand>0?'Fully Paid':paid>0?'Partially Paid':'Unpaid';
+      var statusCol=cancelled?'var(--text3)':paid>=grand&&grand>0?'var(--success)':paid>0?'var(--warning)':'var(--danger)';
+      var typeLabel = inv.isCarryForward?'<span style="background:#1a73e8;color:#fff;padding:2px 10px;border-radius:10px;font-size:11px;font-weight:700">Balance Carried Forward</span>':'<span style="color:var(--text3);font-size:12px">Regular Invoice</span>';
       return '<tr>'+
         '<td style="color:var(--text3);font-size:12px">'+(idx+1)+'</td>'+
-        '<td><strong style="cursor:pointer;color:var(--primary)" onclick="navigate(\'invoices\')">#'+inv.id+'</strong></td>'+
-        '<td style="font-size:12px;white-space:nowrap">'+dateStr+'</td>'+
+        '<td><strong style="cursor:pointer;color:var(--primary)" onclick="navigate(\'invoices\')" title="Go to Invoices page">Invoice #'+inv.id+'</strong></td>'+
+        '<td style="font-size:12px;white-space:nowrap">'+chDateFmt(inv.date||inv.createdAt)+'</td>'+
         '<td style="text-align:right;font-weight:600">₹'+fmt(grand)+'</td>'+
         '<td style="text-align:right;color:var(--success);font-weight:600">'+(paid>0?'₹'+fmt(paid):'—')+'</td>'+
-        '<td style="text-align:right;color:'+(balance>0&&!cancelled?'var(--danger)':'var(--text3)')+';font-weight:600">'+(cancelled?'—':balance>0?'₹'+fmt(balance):'₹0')+'</td>'+
-        '<td><span style="background:'+statusCol+';color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700">'+statusLabel+'</span></td>'+
-        '<td style="text-align:center">'+(inv.isCarryForward?'<span style="background:#1a73e8;color:#fff;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:700">CF</span>':'—')+'</td>'+
+        '<td style="text-align:right;color:'+(balance>0&&!cancelled?'var(--danger)':'var(--text3)')+';font-weight:600">'+(cancelled?'—':balance>0?'₹'+fmt(balance):'₹ 0')+'</td>'+
+        '<td><span style="background:'+statusCol+';color:#fff;padding:3px 10px;border-radius:10px;font-size:11px;font-weight:700">'+statusLabel+'</span></td>'+
+        '<td>'+typeLabel+'</td>'+
       '</tr>';
     }).join(''))+
     '</tbody></table></div></div>';
 
-  // --- Timeline / notes section ---
+  // --- Notes section ---
+  var notesHTML = '<div class="card" style="margin-bottom:16px">'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px 10px;border-bottom:1px solid var(--border)">'+
+      '<div style="font-size:15px;font-weight:700">📝 Admin Notes & Remarks ('+custNotes.length+')</div>'+
+      '<button class="btn btn-secondary btn-sm" onclick="showAddCustNoteModal(\''+cust.id+'\',\''+((cust.name||'').replace(/'/g,'\\\'')+'\')">+ Add Note</button>')+
+    '</div>'+
+    (custNotes.length===0?
+      '<div style="text-align:center;padding:28px;color:var(--text3);font-style:italic">No notes recorded yet. Use "+ Add Note" to record remarks, follow-ups or payment commitments.</div>':
+      '<div style="padding:14px 18px">'+
+      custNotes.map(function(n,i){
+        var catColor={'Payment':'#1a73e8','Delivery':'var(--primary)','Complaint':'var(--danger)','Followup':'var(--warning)','General':'var(--text3)'}[n.category||'General']||'var(--text3)';
+        return '<div style="padding:12px 0;'+(i>0?'border-top:1px solid var(--border)':'')+';display:flex;gap:12px;align-items:flex-start">'+
+          '<div style="flex-shrink:0;margin-top:2px">'+
+            '<span style="background:'+catColor+';color:#fff;padding:2px 10px;border-radius:10px;font-size:11px;font-weight:700">'+(n.category||'General')+'</span>'+
+          '</div>'+
+          '<div style="flex:1">'+
+            '<div style="font-size:13px;color:var(--text1);line-height:1.6;white-space:pre-wrap">'+((n.content||'').replace(/</g,'&lt;'))+'</div>'+
+            '<div style="font-size:11px;color:var(--text3);margin-top:4px">📅 '+chDateFmt(n.noteDate||n.createdAt)+'</div>'+
+          '</div>'+
+          '<button onclick="deleteCustNote(\''+n.id+'\')" style="background:none;border:none;cursor:pointer;color:var(--text3);font-size:16px;padding:0 4px;flex-shrink:0" title="Delete note">🗑️</button>'+
+        '</div>';
+      }).join('')+
+      '</div>')+
+  '</div>';
+
+  // --- Activity Timeline ---
   var allEvents = [];
   orders.forEach(function(o){
-    allEvents.push({ts:o.createdAt||0,type:'order',label:'Order #'+o.id+' placed',sub:(o.items||[]).map(function(it){return (it.productName||it.product||'Item')+(it.qty?' × '+it.qty:'');}).join(', ')||'',status:o.status});
+    allEvents.push({ts:o.createdAt||0,type:'order',label:'Order #'+o.id+' placed',sub:(o.items||[]).map(function(it){return (it.productName||it.product||'Item')+(it.qty?' × '+it.qty:'');}).join(', ')||''});
   });
   invoices.forEach(function(i){
-    allEvents.push({ts:i.createdAt||i.date||0,type:'invoice',label:'Invoice #'+i.id+' created',sub:'Grand Total: ₹'+fmt(getInvoiceGrand(i)),status:i.status});
+    allEvents.push({ts:i.createdAt||i.date||0,type:'invoice',label:'Invoice #'+i.id+' generated',sub:'Total: ₹'+fmt(getInvoiceGrand(i))+(i.isCarryForward?' — Balance Carried Forward':'')});
     if((parseFloat(i.paid)||0)>0){
-      allEvents.push({ts:i.updatedAt||i.date||i.createdAt||0,type:'payment',label:'Payment received for Invoice #'+i.id,sub:'₹'+fmt(i.paid)+' — Status: '+(i.status==='paid'?'Fully Paid':'Partial'),status:'paid'});
+      allEvents.push({ts:i.updatedAt||i.createdAt||0,type:'payment',label:'Payment received against Invoice #'+i.id,sub:'Amount: ₹'+fmt(i.paid)+' — '+(i.status==='paid'?'Invoice fully paid':'Partial payment, balance pending')});
     }
+  });
+  custNotes.forEach(function(n){
+    allEvents.push({ts:n.createdAt||n.noteDate||0,type:'note',label:'Note recorded: '+(n.category||'General'),sub:((n.content||'').substring(0,120)+((n.content||'').length>120?'…':''))});
   });
   allEvents.sort(function(a,b){return (b.ts||0)>(a.ts||0)?1:-1;});
 
   var timelineHTML='';
   if(allEvents.length>0){
     timelineHTML='<div class="card" style="margin-bottom:16px">'+
-      '<div style="font-size:15px;font-weight:700;padding:14px 18px 10px;border-bottom:1px solid var(--border)">🕐 Activity Timeline</div>'+
+      '<div style="font-size:15px;font-weight:700;padding:14px 18px 10px;border-bottom:1px solid var(--border)">🕐 Activity Timeline (Latest First)</div>'+
       '<div style="padding:16px 20px">'+
       allEvents.map(function(ev,i){
-        var icon=ev.type==='order'?'📋':ev.type==='invoice'?'🧾':'💳';
-        var col=ev.type==='payment'?'var(--success)':ev.type==='invoice'?'var(--primary)':'var(--text2)';
-        var dateStr=ev.ts?new Date(ev.ts).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+        var icon=ev.type==='order'?'📋':ev.type==='invoice'?'🧾':ev.type==='payment'?'💳':'📝';
+        var col=ev.type==='payment'?'var(--success)':ev.type==='invoice'?'var(--primary)':ev.type==='note'?'#6c47d4':'var(--text2)';
+        var dateStr=ev.ts?new Date(ev.ts).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}):'';
         return '<div style="display:flex;gap:14px;padding:10px 0;'+(i>0?'border-top:1px solid var(--border)':'')+'">'+
-          '<div style="font-size:20px;padding-top:2px">'+icon+'</div>'+
-          '<div style="flex:1">'+
-            '<div style="font-weight:600;color:var(--text1);font-size:13px">'+ev.label+'</div>'+
+          '<div style="font-size:20px;padding-top:1px;flex-shrink:0">'+icon+'</div>'+
+          '<div style="flex:1;min-width:0">'+
+            '<div style="font-weight:600;color:'+col+';font-size:13px">'+ev.label+'</div>'+
             (ev.sub?'<div style="font-size:12px;color:var(--text2);margin-top:2px">'+ev.sub+'</div>':'')+
           '</div>'+
-          '<div style="font-size:11px;color:var(--text3);text-align:right;white-space:nowrap;padding-top:3px">'+dateStr+'</div>'+
+          '<div style="font-size:11px;color:var(--text3);text-align:right;white-space:nowrap;padding-top:3px;flex-shrink:0">'+dateStr+'</div>'+
         '</div>';
       }).join('')+
       '</div></div>';
   }
 
-  return '<div style="margin-bottom:20px"><div class="section-title">Customer History</div><div class="section-sub">Full transaction history — orders, invoices & payments for a selected customer.</div></div>'+
-    selectorHTML+infoHTML+metricsHTML+ordersHTML+invoicesHTML+timelineHTML;
+  return '<div style="margin-bottom:20px"><div class="section-title">Customer History</div><div class="section-sub">Full transaction history — orders, invoices, payments & notes for a selected customer.</div></div>'+
+    selectorHTML+infoHTML+metricsHTML+ordersHTML+invoicesHTML+notesHTML+timelineHTML;
 }
 
 // ===================== CUSTOMER PAYMENTS =====================
@@ -8754,6 +8938,7 @@ window.saveNewProspect = saveNewProspect;
 window.showCreateOrderModal = showCreateOrderModal;
 window.showEditCustomerModal = showEditCustomerModal;
 window.showCustomerPayModal = showCustomerPayModal;
+window.printCustomerHistory = printCustomerHistory;
 window.onOrderItemSelect = onOrderItemSelect;
 window.updateOrderTotal = updateOrderTotal;
 window.saveNewOrder = saveNewOrder;
