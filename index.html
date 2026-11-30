@@ -5082,6 +5082,7 @@ function renderCustomers(){
       '<td><div class="gap-12">'+
         '<button class="btn btn-secondary btn-sm" data-eid="'+c.id+'" onclick="showEditCustomerModal(this.dataset.eid)">Edit</button>'+
         '<button class="btn btn-primary btn-sm" data-cid="'+c.id+'" onclick="goToCreateInvoice(this.dataset.cid)">+ Invoice</button>'+
+        '<button class="btn btn-sm" style="background:#6c47d4;color:#fff" data-hid="'+c.id+'" onclick="showCustomerHistory(this.dataset.hid)">&#128203; History</button>'+
         '<button class="btn btn-danger btn-sm" data-did="'+c.id+'" onclick="deleteCustomer(this.dataset.did)">Del</button>'+
       '</div></td></tr>';
   }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No customers match this filter</td></tr>')
@@ -6342,7 +6343,10 @@ function renderCustomerDues(){
     return '<tr><td><strong>'+c.name+'</strong></td><td>'+c.phone+'</td>'+
       '<td>'+invLabels+'</td>'+
       '<td><span class="fc-red fw600" style="font-size:15px">'+fmt(due)+'</span></td>'+
-      '<td><button class="btn btn-primary btn-sm" onclick="showCustomerPayModal(\''+c.id+'\')">Record Payment</button></td></tr>';
+      '<td><div class="gap-12">'+
+        '<button class="btn btn-primary btn-sm" onclick="showCustomerPayModal(\''+c.id+'\')">Record Payment</button>'+
+        '<button class="btn btn-sm" style="background:#6c47d4;color:#fff" data-hid="'+c.id+'" onclick="showCustomerHistory(this.dataset.hid)">&#128203; History</button>'+
+      '</div></td></tr>';
   }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:24px;font-style:italic">No records found</td></tr>')+'"</tbody></table></div></div>';
 }
 
