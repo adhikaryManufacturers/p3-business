@@ -858,11 +858,22 @@ function getInvoiceSubTotal(inv){
   var di=decodeInvoice(inv);
   return (di.items||[]).reduce(function(s,it){return s+resolveItemBilling(it).amt;},0);
 }
-function getInvoiceGrand(inv){
-  // Authoritative grand total — same logic as PDF
-  var di=decodeInvoice(inv);
+function getInvoiceTax(inv){
+  // Discount + GST on the current bill (items only)
+  var di=decodeInvoice(inv)||{};
   var sub=getInvoiceSubTotal(inv);
-  return sub+(di.prevOutstanding||0)+(di.customAmt||0)-(di.advanceAmt||0);
+  var disc=sub*(parseFloat(di.discount)||0)/100;
+  var afterDisc=sub-disc;
+  var on=(di.gstEnabled===true||di.gstEnabled==='true');
+  var rate=parseFloat(di.gstRate)||12;
+  var gst=on?afterDisc*rate/100:0;
+  return {sub:sub,disc:disc,afterDisc:afterDisc,gstOn:on,gstRate:rate,gst:gst,currentBill:afterDisc+gst};
+}
+function getInvoiceGrand(inv){
+  // Authoritative grand total — includes discount + GST
+  var di=decodeInvoice(inv);
+  var t=getInvoiceTax(inv);
+  return t.currentBill+(di.prevOutstanding||0)+(di.customAmt||0)-(di.advanceAmt||0);
 }
 function getInvoiceDue(inv){
   return Math.max(0,getInvoiceGrand(inv)-(inv.paid||0));
@@ -3530,7 +3541,7 @@ function updateInvCalc(){
   var gstEnabled=(document.getElementById('inv-gst')||{}).checked||false;
   var gstRate=parseFloat((document.getElementById('inv-gst-rate')||{}).value)||12;
   var gstLabel=document.getElementById('gst-label');
-  if(gstLabel) gstLabel.textContent=gstEnabled?'Enabled @ '+gstRate+'%':'Disabled';
+  if(gstLabel) gstLabel.textContent=gstEnabled?'Enabled @ '+gstRate+'% (CGST '+(gstRate/2)+'% + SGST '+(gstRate/2)+'%)':'Disabled';
   var customAmtEnabled=(document.getElementById('inv-custom-amt-toggle')||{}).checked||false;
   var customAmt=customAmtEnabled?(parseFloat((document.getElementById('inv-custom-amt')||{}).value)||0):0;
   var customLabel=customAmtEnabled?((document.getElementById('inv-custom-amt-label')||{}).value||'Additional Charge'):'';
@@ -3548,7 +3559,8 @@ function updateInvCalc(){
   if(calc) calc.innerHTML=
     '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>Sub Total</span><span>'+fmt(sub)+'</span></div>'+
     (discount>0?'<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>Discount ('+discount+'%) on current bill</span><span class="fc-red">— '+fmt(disc)+'</span></div>':'')+
-    (gstEnabled?'<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>GST ('+gstRate+'%) on current bill</span><span>'+fmt(gst)+'</span></div>':'')+
+    (gstEnabled?'<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>CGST ('+(gstRate/2)+'%) on current bill</span><span>'+fmt(gst/2)+'</span></div>'+
+    '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>SGST ('+(gstRate/2)+'%) on current bill</span><span>'+fmt(gst/2)+'</span></div>':'')+
     '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>Current Bill Total</span><span class="fw600">'+fmt(currentBill)+'</span></div>'+
     (prev>0?'<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);color:var(--amber-400)"><span>Previous Outstanding</span><span class="fw600">+ '+fmt(prev)+'</span></div>':'')+
     (customAmt>0?'<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);color:#1565c0"><span>'+(customLabel||'Additional Charge')+' *</span><span class="fw600">+ '+fmt(customAmt)+'</span></div>'+
@@ -3594,8 +3606,8 @@ async function generateInvoice(){
     return copy;
   });
   // Add __meta__ item to carry invoice-level extras (customAmt, customAmtLabel, advanceAmt)
-  if(customAmt>0||customAmtLabel||advanceAmt>0){
-    enrichedItems.push({desc:'__meta__'+JSON.stringify({ca:customAmt,cl:customAmtLabel,aa:advanceAmt}),productId:null,qty:0,rate:0,unit:'Pcs'});
+  if(customAmt>0||customAmtLabel||advanceAmt>0||gstEnabled||discount>0){
+    enrichedItems.push({desc:'__meta__'+JSON.stringify({ca:customAmt,cl:customAmtLabel,aa:advanceAmt,gs:gstEnabled?1:0,gr:gstRate,d:discount}),productId:null,qty:0,rate:0,unit:'Pcs'});
   }
   var inv={custId:custId,date:date,deliveryDate:deliveryDate,items:enrichedItems,discount:discount,gstEnabled:gstEnabled,gstRate:gstRate,paid:0,prevOutstanding:prev,prevFromInvoice:prevInvoiceRef,customAmt:customAmt,customAmtLabel:customAmtLabel,advanceAmt:advanceAmt,status:'unpaid',delivered:false,deliveredDate:null,createdAt:nowISO()};
   try{
@@ -3749,9 +3761,16 @@ function buildInvoiceHTML(invId, forDownload, mode){
     var hPrev=inv.prevOutstanding||0;
     var hCustom=inv.customAmt||0;
     var hAdvance=inv.advanceAmt||0;
-    var hGrand=hSub+hPrev+hCustom-hAdvance;
+    var hDisc=hSub*(parseFloat(inv.discount)||0)/100;
+    var hGstOn=(inv.gstEnabled===true||inv.gstEnabled==='true');
+    var hGstRate=parseFloat(inv.gstRate)||12;
+    var hGst=hGstOn?(hSub-hDisc)*hGstRate/100:0;
+    var hGrand=hSub-hDisc+hGst+hPrev+hCustom-hAdvance;
     return '<tfoot>'+
     '<tr><td colspan="6" style="text-align:right;padding:8px 12px;font-size:13px">Sub Total:</td><td style="padding:8px 12px;font-size:13px">'+fmt(hSub)+'</td></tr>'+
+    (hDisc>0?'<tr><td colspan="6" style="text-align:right;padding:8px 12px;font-size:13px;color:#c0392b">Discount ('+(parseFloat(inv.discount)||0)+'%):</td><td style="padding:8px 12px;font-size:13px;color:#c0392b">- '+fmt(hDisc)+'</td></tr>':'')+
+    (hGstOn?'<tr><td colspan="6" style="text-align:right;padding:8px 12px;font-size:13px;font-weight:600">CGST ('+(hGstRate/2)+'%):</td><td style="padding:8px 12px;font-size:13px;font-weight:600">+ '+fmt(hGst/2)+'</td></tr>'+
+    '<tr><td colspan="6" style="text-align:right;padding:8px 12px;font-size:13px;font-weight:600">SGST ('+(hGstRate/2)+'%):</td><td style="padding:8px 12px;font-size:13px;font-weight:600">+ '+fmt(hGst/2)+'</td></tr>':'')+
     (hPrev>0&&mode!=='individual'?'<tr><td colspan="6" style="text-align:right;padding:8px 12px;font-size:13px;color:#ba7517;font-weight:600">'+(inv.prevFromInvoice?'Carry Forward from #'+inv.prevFromInvoice:'Previous Outstanding')+':</td><td style="padding:8px 12px;color:#ba7517;font-weight:600">+ '+fmt(hPrev)+'</td></tr>':'')+
     (hCustom>0?'<tr><td colspan="6" style="text-align:right;padding:8px 12px;font-size:13px;color:#1565c0;font-weight:600">'+(inv.customAmtLabel||'Additional Charge')+' *:</td><td style="padding:8px 12px;color:#1565c0;font-weight:600">+ '+fmt(hCustom)+'</td></tr>':'')+
     (hAdvance>0?'<tr><td colspan="6" style="text-align:right;padding:8px 12px;font-size:13px;color:#3B6D11;font-weight:600">Advance Received:</td><td style="padding:8px 12px;color:#3B6D11;font-weight:600">— '+fmt(hAdvance)+'</td></tr>':'')+
@@ -3870,13 +3889,28 @@ function _buildAndPrintInvoicePDF(invId, mode){
   var pdfPrev=inv.prevOutstanding||0;
   var pdfCustomAmt=inv.customAmt||0;
   var pdfAdvanceAmt=inv.advanceAmt||0;
-  var pdfGrand=pdfSub+pdfPrev+pdfCustomAmt-pdfAdvanceAmt;
+  var pdfDisc=pdfSub*(parseFloat(inv.discount)||0)/100;
+  var pdfGstOn=(inv.gstEnabled===true||inv.gstEnabled==='true');
+  var pdfGstRate=parseFloat(inv.gstRate)||12;
+  var pdfGst=pdfGstOn?(pdfSub-pdfDisc)*pdfGstRate/100:0;
+  var pdfGrand=pdfSub-pdfDisc+pdfGst+pdfPrev+pdfCustomAmt-pdfAdvanceAmt;
 
   /* ── totals rows ── */
   var totalRows=
     '<tr><td colspan="5"></td>'+
     '<td style="text-align:right;padding:8px 10px">Sub Total:</td>'+
     '<td style="text-align:right;padding:8px 10px">'+fmt(pdfSub)+'</td></tr>';
+  if(pdfDisc>0) totalRows+=
+    '<tr style="color:#c0392b"><td colspan="5"></td>'+
+    '<td style="text-align:right;padding:7px 10px">Discount ('+(parseFloat(inv.discount)||0)+'%):</td>'+
+    '<td style="text-align:right;padding:7px 10px">- '+fmt(pdfDisc)+'</td></tr>';
+  if(pdfGstOn) totalRows+=
+    '<tr style="font-weight:600"><td colspan="5"></td>'+
+    '<td style="text-align:right;padding:7px 10px">CGST ('+(pdfGstRate/2)+'%):</td>'+
+    '<td style="text-align:right;padding:7px 10px">+ '+fmt(pdfGst/2)+'</td></tr>'+
+    '<tr style="font-weight:600"><td colspan="5"></td>'+
+    '<td style="text-align:right;padding:7px 10px">SGST ('+(pdfGstRate/2)+'%):</td>'+
+    '<td style="text-align:right;padding:7px 10px">+ '+fmt(pdfGst/2)+'</td></tr>';
   if(pdfPrev>0) totalRows+=
     '<tr style="color:#ba7517;font-weight:600"><td colspan="5"></td>'+
     '<td style="text-align:right;padding:7px 10px">'+(inv.prevFromInvoice?'Carry Forward from #'+inv.prevFromInvoice:'Previous Outstanding')+':</td>'+
@@ -4017,7 +4051,7 @@ function renderInvoices(){
     });
 
     return sortByCreatedDesc(state.invoices).map(function(inv){
-      var _sub=getInvoiceSubTotal(inv);
+      var _sub=getInvoiceTax(inv).currentBill; // items - discount + GST
       var _grand=getInvoiceGrand(inv);
       var due=getInvoiceDue(inv);
       var cust=getCustomer(inv.custId);
@@ -4228,7 +4262,9 @@ async function shareInvoiceWhatsApp(invId){
     '📅 Date: '+inv.date+'\n'+
     '🚚 Delivery: '+inv.deliveryDate+'\n\n'+
     '💰 *Bill Summary*\n'+
-    'Current Bill: ₹'+(getInvoiceSubTotal(inv)).toFixed(2)+'\n'+
+    'Items Total: ₹'+(getInvoiceSubTotal(inv)).toFixed(2)+'\n'+
+    (getInvoiceTax(inv).disc>0?'Discount ('+(parseFloat(inv.discount)||0)+'%): -₹'+getInvoiceTax(inv).disc.toFixed(2)+'\n':'')+
+    (getInvoiceTax(inv).gstOn?'CGST ('+(getInvoiceTax(inv).gstRate/2)+'%): +₹'+(getInvoiceTax(inv).gst/2).toFixed(2)+'\nSGST ('+(getInvoiceTax(inv).gstRate/2)+'%): +₹'+(getInvoiceTax(inv).gst/2).toFixed(2)+'\n':'')+
     (c2.prev>0?'Previous Due: ₹'+c2.prev.toFixed(2)+'\n':'')+
     'Grand Total: ₹'+_grand.toFixed(2)+'\n'+
     'Paid: ₹'+(inv.paid||0).toFixed(2)+'\n'+
@@ -4313,10 +4349,24 @@ async function buildInvoicePDFBlob(inv, cust, c2, due){
     var pdfPrev=inv.prevOutstanding||0;
     var pdfCustomAmt=inv.customAmt||0;
     var pdfAdvanceAmt=inv.advanceAmt||0;
-    var pdfGrand=pdfSub+pdfPrev+pdfCustomAmt-pdfAdvanceAmt;
+    var pdfDisc=pdfSub*(parseFloat(inv.discount)||0)/100;
+    var pdfGstOn=(inv.gstEnabled===true||inv.gstEnabled==='true');
+    var pdfGstRate=parseFloat(inv.gstRate)||12;
+    var pdfGst=pdfGstOn?(pdfSub-pdfDisc)*pdfGstRate/100:0;
+    var pdfGrand=pdfSub-pdfDisc+pdfGst+pdfPrev+pdfCustomAmt-pdfAdvanceAmt;
     doc.setFont('helvetica','normal');
     doc.text('Sub Total:',130,y);
     doc.text('Rs.'+pdfSub.toFixed(2),175,y,{align:'right'});y+=6;
+    if(pdfDisc>0){
+      doc.text('Discount ('+(parseFloat(inv.discount)||0)+'%):',130,y);
+      doc.text('- Rs.'+pdfDisc.toFixed(2),175,y,{align:'right'});y+=6;
+    }
+    if(pdfGstOn){
+      doc.text('CGST ('+(pdfGstRate/2)+'%):',130,y);
+      doc.text('+ Rs.'+(pdfGst/2).toFixed(2),175,y,{align:'right'});y+=6;
+      doc.text('SGST ('+(pdfGstRate/2)+'%):',130,y);
+      doc.text('+ Rs.'+(pdfGst/2).toFixed(2),175,y,{align:'right'});y+=6;
+    }
     if(pdfPrev>0){
       doc.setTextColor(186,117,23);
       var pdfPrevLabel=inv.prevFromInvoice?'Carry Fwd from #'+inv.prevFromInvoice:'Previous Outstanding';
@@ -4564,6 +4614,11 @@ function decodeInvoice(inv){
     if(metaItem.ca) decoded.customAmt=metaItem.ca;
     if(metaItem.cl) decoded.customAmtLabel=metaItem.cl;
     if(metaItem.aa) decoded.advanceAmt=metaItem.aa;
+    if(metaItem.gs!=null){
+      if(decoded.gstEnabled==null||decoded.gstEnabled===false) decoded.gstEnabled=!!metaItem.gs;
+      if(!decoded.gstRate&&metaItem.gr) decoded.gstRate=metaItem.gr;
+    }
+    if(metaItem.d&&!decoded.discount) decoded.discount=metaItem.d;
   }
   return decoded;
 }
