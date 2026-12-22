@@ -768,6 +768,11 @@ function invClearCust(){
   onCustChange();
   updateInvCalc();
 }
+function coResolveId(coll,raw){
+  // Keep the same id type as the stored record so strict comparisons (===) elsewhere keep working
+  var rec=(coll||[]).find(function(r){return String(r.id)===String(raw);});
+  return rec?rec.id:raw;
+}
 function coWhoChange(el){
   if(el.value==='__add_new__'){el.value='';if(typeof closeModal==='function')closeModal();navigate('customers');return;}
   onCoWhoChange();
@@ -916,8 +921,8 @@ function getCustomerTotalDue(custId){
 function getCustomer(id){id=String(id);return state.customers.find(function(c){return String(c.id)===id;})||{};}
 function getProspect(id){id=String(id);return (state.prospects||[]).find(function(p){return String(p.id)===id;})||{};}
 function getCustOrder(id){id=String(id);return (state.customerOrders||[]).find(function(o){return String(o.id)===id;})||{};}
-function prospectOrderCount(pId){return (state.customerOrders||[]).filter(function(o){return o.prospectId===pId;}).length;}
-function custOrderCount(cId){return (state.customerOrders||[]).filter(function(o){return o.custId===cId;}).length;}
+function prospectOrderCount(pId){return (state.customerOrders||[]).filter(function(o){return o.prospectId!=null&&String(o.prospectId)===String(pId);}).length;}
+function custOrderCount(cId){return (state.customerOrders||[]).filter(function(o){return o.custId!=null&&String(o.custId)===String(cId);}).length;}
 function getOrderTotal(order){return (order.items||[]).reduce(function(s,i){
   // billingPkts is total Pkts; rate is per Pkt. Fall back to qty if billingPkts not set.
   var bpkts=i.billingPkts||0;
@@ -5526,7 +5531,7 @@ function renderAllContacts(){
 
   // Add prospects
   (state.prospects||[]).forEach(function(p){
-    var orders=(state.customerOrders||[]).filter(function(o){return o.prospectId===p.id;});
+    var orders=(state.customerOrders||[]).filter(function(o){return o.prospectId!=null&&String(o.prospectId)===String(p.id);});
     var orderVal=orders.reduce(function(s,o){return s+getOrderTotal(o);},0);
     allContacts.push({
       id:'p_'+p.id,name:p.name,phone:p.phone,address:p.address,
@@ -5543,7 +5548,7 @@ function renderAllContacts(){
 
   // Add confirmed customers
   (state.customers||[]).forEach(function(c){
-    var orders=(state.customerOrders||[]).filter(function(o){return o.custId===c.id;});
+    var orders=(state.customerOrders||[]).filter(function(o){return o.custId!=null&&String(o.custId)===String(c.id);});
     var invs=(state.invoices||[]).filter(function(i){return i.custId===c.id;});
     var due=getCustomerTotalDue(c.id);
     var firstInv=invs.length?invs.reduce(function(a,b){return a.date<b.date?a:b;}):null;
@@ -5609,8 +5614,8 @@ function renderAllContacts(){
   '</tr></thead><tbody>'+
   (filtered.length?filtered.map(function(c,idx){
     var contactOrders=c.type==='prospect'?
-      (state.customerOrders||[]).filter(function(o){return o.prospectId===c.rawId;}):
-      (state.customerOrders||[]).filter(function(o){return o.custId===c.rawId;});
+      (state.customerOrders||[]).filter(function(o){return o.prospectId!=null&&String(o.prospectId)===String(c.rawId);}):
+      (state.customerOrders||[]).filter(function(o){return o.custId!=null&&String(o.custId)===String(c.rawId);});
     var contactInvoices=c.type==='customer'?
       (state.invoices||[]).filter(function(i){return String(i.custId)===String(c.rawId);}):[];
     var activeInvs=contactInvoices.filter(function(i){return i.status!=='cancelled';});
@@ -5738,8 +5743,8 @@ function renderCRM(){
   '</tr></thead><tbody>'+
   (orderGiven.length?orderGiven.map(function(p){
     var ordCnt=prospectOrderCount(p.id);
-    var pendingOrder=(state.customerOrders||[]).find(function(o){return o.prospectId===p.id&&o.status==='pending';});
-    var invoicedOrder=(state.customerOrders||[]).find(function(o){return o.prospectId===p.id&&o.status==='invoiced';});
+    var pendingOrder=(state.customerOrders||[]).find(function(o){return o.prospectId!=null&&String(o.prospectId)===String(p.id)&&o.status==='pending';});
+    var invoicedOrder=(state.customerOrders||[]).find(function(o){return o.prospectId!=null&&String(o.prospectId)===String(p.id)&&o.status==='invoiced';});
     return '<tr>'+
       '<td><strong>'+p.name+'</strong></td><td>'+p.phone+'</td>'+
       '<td style="font-size:12px;color:var(--text2)">'+fmtAddr(p.address)+'</td>'+
@@ -5916,9 +5921,9 @@ function renderCustomerOrders(){
 
 // ===================== CREATE / EDIT ORDER MODAL =====================
 function showCreateOrderModal(prospectId, custId){
-  var prospectOpts=state.prospects.map(function(p){return '<option value="p_'+p.id+'" '+(prospectId&&p.id===prospectId?'selected':'')+'>'+p.name+' [Prospect]</option>';}).join('');
-  var custOpts=buildSelectOpts(state.customers,function(c){return 'c_'+c.id;},function(c){return c.name+' [Customer]';},function(c){return custId&&c.id===custId?'selected':'';},
-    'No customers yet','Add New Customer');
+  var prospectOpts=state.prospects.map(function(p){return '<option value="p_'+p.id+'" '+(prospectId&&String(p.id)===String(prospectId)?'selected':'')+'>'+p.name+' [Prospect]</option>';}).join('');
+  var custOpts=buildSelectOpts(state.customers,function(c){return 'c_'+c.id;},function(c){return c.name+' [Customer]';},function(c){return custId&&String(c.id)===String(custId)?'selected':'';},
+    'No customers yet','Add New Customer').replace('<option value="">-- Select --</option>','');
   var isCust=!!custId;
   window._coItems=[{id:Date.now(),productId:'',desc:'',qty:1,qtyUnit:'Pkt',qtyCount:1,rate:0,unit:'Pkt'}];
   showModal('Create Order',
@@ -6135,8 +6140,9 @@ async function saveNewOrder(){
   if(who==='__new_prospect__'){showAddProspectModal();return;}
   if(!who){alert('Please select a customer or prospect');return;}
   var prospectId=null,custId=null;
-  if(who.startsWith('p_')) prospectId=parseInt(who.slice(2));
-  else if(who.startsWith('c_')) custId=parseInt(who.slice(2));
+  if(who.startsWith('p_')) prospectId=coResolveId(state.prospects,who.slice(2));
+  else if(who.startsWith('c_')) custId=coResolveId(state.customers,who.slice(2));
+  else {alert('Please select a customer or prospect');return;}
   var date=document.getElementById('co-date').value;
   var delivery=document.getElementById('co-delivery').value;
   var notes=document.getElementById('co-notes').value;
@@ -6206,9 +6212,9 @@ function showEditOrderModal(orderId){
       unit:'Pcs'
     };
   });
-  var prospectOpts=state.prospects.map(function(p){return '<option value="p_'+p.id+'" '+(o.prospectId===p.id?'selected':'')+'>'+p.name+' [Prospect]</option>';}).join('');
-  var custOpts=buildSelectOpts(state.customers,function(c){return 'c_'+c.id;},function(c){return c.name+' [Customer]';},function(c){return o.custId===c.id?'selected':'';},
-    'No customers yet','Add New Customer');
+  var prospectOpts=state.prospects.map(function(p){return '<option value="p_'+p.id+'" '+(o.prospectId!=null&&String(o.prospectId)===String(p.id)?'selected':'')+'>'+p.name+' [Prospect]</option>';}).join('');
+  var custOpts=buildSelectOpts(state.customers,function(c){return 'c_'+c.id;},function(c){return c.name+' [Customer]';},function(c){return o.custId!=null&&String(o.custId)===String(c.id)?'selected':'';},
+    'No customers yet','Add New Customer').replace('<option value="">-- Select --</option>','');
   var isCust=!!o.custId;
   showModal('Edit Order ORD#'+orderId,
     '<div class="form-grid">'+
@@ -6243,8 +6249,9 @@ async function saveEditOrder(orderId){
   var o=getCustOrder(String(orderId));
   if(!o||!o.id){alert('Order not found.');return;}
   var who=(document.getElementById('co-who').value||'').trim();
-  if(who.startsWith('p_')){o.prospectId=parseInt(who.slice(2));o.custId=null;}
-  else if(who.startsWith('c_')){o.custId=parseInt(who.slice(2));o.prospectId=null;}
+  if(!who||who==='__add_new__'){alert('Please select a customer or prospect');return;}
+  if(who.startsWith('p_')){o.prospectId=coResolveId(state.prospects,who.slice(2));o.custId=null;}
+  else if(who.startsWith('c_')){o.custId=coResolveId(state.customers,who.slice(2));o.prospectId=null;}
   o.date=document.getElementById('co-date').value;
   o.deliveryDate=document.getElementById('co-delivery').value;
   o.notes=document.getElementById('co-notes').value;
@@ -6469,7 +6476,7 @@ function markOrderInvoiced(orderId,invId){
 function showCustOrdersModal(id,type){
   var isProspect=type==='prospect';
   var orders=(state.customerOrders||[]).filter(function(o){
-    return isProspect?o.prospectId===id:o.custId===id;
+    return isProspect?(o.prospectId!=null&&String(o.prospectId)===String(id)):(o.custId!=null&&String(o.custId)===String(id));
   });
   var name=isProspect?(getProspect(id).name||'—'):(getCustomer(id).name||'—');
   showModal('Orders — '+name,
