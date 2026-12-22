@@ -2234,6 +2234,121 @@ async function savePayroll(empId){
 
 // ===================== ATTENDANCE =====================
 function renderAttendance(){
+  var view=state.attView||'daily';
+  var tabs='<div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">'+
+    ['daily','monthly'].map(function(v){
+      var on=view===v;
+      return '<button class="btn '+(on?'btn-primary':'btn-secondary')+'" onclick="state.attView=\''+v+'\';renderPage()">'+(v==='daily'?'&#128197; Daily Attendance':'&#128202; Monthly Register / History')+'</button>';
+    }).join('')+'</div>';
+  return tabs+(view==='monthly'?renderAttendanceMonthly():renderAttendanceDaily());
+}
+
+var ATT_STYLE={P:'background:#d4edda;color:#27500A',A:'background:#f8d7da;color:#c0392b',H:'background:#fff3cd;color:#8a6d00'};
+
+function attMonthData(month,empFilter){
+  var y=parseInt(month.slice(0,4)),m=parseInt(month.slice(5,7));
+  var days=new Date(y,m,0).getDate();
+  var staff=(state.staff||[]).filter(function(e){return empFilter==='all'||String(e.id)===String(empFilter);});
+  var rows=staff.map(function(e){
+    var cells=[],P=0,A=0,H=0,NR=0;
+    for(var d=1;d<=days;d++){
+      var ds=month+'-'+(d<10?'0':'')+d;
+      var st=state.attendance[ds+'-'+e.id]||'';
+      var sun=new Date(y,m-1,d).getDay()===0;
+      if(st==='P')P++;else if(st==='A')A++;else if(st==='H')H++;else if(!sun)NR++;
+      cells.push({d:d,date:ds,st:st,sun:sun});
+    }
+    return {emp:e,cells:cells,P:P,A:A,H:H,NR:NR,payable:P+H*0.5};
+  });
+  return {days:days,rows:rows,y:y,m:m};
+}
+
+function attRegisterTable(data,forPrint){
+  var wd=['S','M','T','W','T','F','S'];
+  var head='<th style="text-align:left;position:sticky;left:0;background:#fff">Employee</th>';
+  for(var d=1;d<=data.days;d++){
+    head+='<th style="text-align:center;padding:4px 3px;font-size:10px;min-width:22px">'+d+'<br><span style="color:#999">'+wd[new Date(data.y,data.m-1,d).getDay()]+'</span></th>';
+  }
+  head+='<th style="text-align:center">Present</th><th style="text-align:center">Absent</th><th style="text-align:center">Half</th><th style="text-align:center">Not Recorded</th><th style="text-align:center">Payable Days</th>';
+  var body=data.rows.map(function(r){
+    var tds=r.cells.map(function(c){
+      var txt=c.st||(c.sun?'S':'·');
+      var sty=c.st?ATT_STYLE[c.st]:(c.sun?'background:#eee;color:#888':'color:#bbb');
+      return '<td style="text-align:center;padding:4px 3px;font-size:11px;font-weight:700;'+sty+'">'+txt+'</td>';
+    }).join('');
+    return '<tr><td style="white-space:nowrap;font-weight:600;position:sticky;left:0;background:#fff">'+r.emp.name+'</td>'+tds+
+      '<td style="text-align:center;font-weight:700;color:#27500A">'+r.P+'</td>'+
+      '<td style="text-align:center;font-weight:700;color:#c0392b">'+r.A+'</td>'+
+      '<td style="text-align:center;font-weight:700;color:#8a6d00">'+r.H+'</td>'+
+      '<td style="text-align:center;color:#888">'+r.NR+'</td>'+
+      '<td style="text-align:center;font-weight:700">'+r.payable+'</td></tr>';
+  }).join('')||'<tr><td colspan="'+(data.days+6)+'" style="text-align:center;padding:20px;color:#888">No employees</td></tr>';
+  return '<table style="border-collapse:collapse;width:100%;font-size:12px"><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table>';
+}
+
+function renderAttendanceMonthly(){
+  var month=state.attMonth||today().slice(0,7);
+  var emp=state.attEmp||'all';
+  var data=attMonthData(month,emp);
+  var monthLabel=new Date(data.y,data.m-1,1).toLocaleDateString('en-IN',{month:'long',year:'numeric'});
+  var totals=data.rows.reduce(function(t,r){t.P+=r.P;t.A+=r.A;t.H+=r.H;return t;},{P:0,A:0,H:0});
+  var detail='';
+  if(emp!=='all'&&data.rows[0]){
+    var r=data.rows[0];
+    detail='<div class="card" style="margin-top:16px"><div class="card-header"><div class="card-title">Day-wise History — '+r.emp.name+' ('+monthLabel+')</div></div><div class="card-body"><div class="table-wrap"><table><thead><tr><th>Date</th><th>Day</th><th>Status</th></tr></thead><tbody>'+
+    r.cells.map(function(c){
+      var lbl=c.st==='P'?'Present':c.st==='A'?'Absent':c.st==='H'?'Half Day':(c.sun?'Sunday — Weekly Off':'Not recorded');
+      var dt=new Date(c.date+'T00:00:00');
+      return '<tr><td>'+dt.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})+'</td><td>'+dt.toLocaleDateString('en-IN',{weekday:'long'})+'</td><td><span style="padding:2px 10px;border-radius:10px;font-size:12px;font-weight:700;'+(c.st?ATT_STYLE[c.st]:'background:#eee;color:#888')+'">'+lbl+'</span></td></tr>';
+    }).join('')+'</tbody></table></div></div></div>';
+  }
+  return '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:12px">'+
+    '<div><div class="section-title">Monthly Attendance Register</div><div class="section-sub">'+monthLabel+' — P = Present, A = Absent, H = Half Day, S = Sunday, · = not recorded</div></div>'+
+    '<div class="form-row" style="gap:10px;flex-wrap:wrap">'+
+    '<input type="month" value="'+month+'" onchange="state.attMonth=this.value;renderPage()" style="padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-family:inherit">'+
+    '<select onchange="state.attEmp=this.value;renderPage()" style="padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-family:inherit">'+
+      '<option value="all">All Employees</option>'+
+      (state.staff||[]).map(function(e){return '<option value="'+e.id+'"'+(String(e.id)===String(emp)?' selected':'')+'>'+e.name+'</option>';}).join('')+
+    '</select>'+
+    '<button class="btn btn-sm" style="background:#c0392b;color:#fff" onclick="printAttendanceMonth()">&#128424; PDF / Print</button>'+
+    '</div></div>'+
+    '<div class="metrics" style="margin-bottom:16px">'+
+      '<div class="metric green"><div class="metric-label">Total Present</div><div class="metric-value">'+totals.P+'</div></div>'+
+      '<div class="metric red"><div class="metric-label">Total Absent</div><div class="metric-value">'+totals.A+'</div></div>'+
+      '<div class="metric amber"><div class="metric-label">Total Half Days</div><div class="metric-value">'+totals.H+'</div></div>'+
+    '</div>'+
+    '<div class="card"><div class="card-body" style="overflow-x:auto">'+attRegisterTable(data,false)+'</div></div>'+detail;
+}
+
+window.printAttendanceMonth=function(){
+  var month=state.attMonth||today().slice(0,7);
+  var data=attMonthData(month,state.attEmp||'all');
+  var monthLabel=new Date(data.y,data.m-1,1).toLocaleDateString('en-IN',{month:'long',year:'numeric'});
+  var html='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Attendance — '+monthLabel+'</title><style>'+
+    '@page{size:landscape;margin:10mm}body{font-family:Arial,sans-serif;padding:16px;color:#222}h1{font-size:18px;color:#27500A;margin:0 0 4px}'+
+    'table{border-collapse:collapse;width:100%;font-size:10px}th,td{border:1px solid #ccc;padding:3px}th{background:#27500A;color:#fff}'+
+    '.no-print{position:fixed;bottom:20px;right:20px;background:#27500A;color:#fff;border:none;padding:12px 22px;border-radius:8px;font-size:14px;cursor:pointer}@media print{.no-print{display:none}}'+
+    '</style></head><body><button class="no-print" onclick="window.print()">Print / Save PDF</button>'+
+    '<h1>Pranita Paper Plates — Attendance Register</h1><div style="margin-bottom:10px;font-size:12px">'+monthLabel+'</div>'+
+    attRegisterTable(data,true).replace(/position:sticky;left:0;background:#fff/g,'')+
+    '<div style="margin-top:10px;font-size:10px;color:#666">P = Present, A = Absent, H = Half Day (counts 0.5), S = Sunday, · = not recorded. Generated '+new Date().toLocaleDateString('en-IN')+'</div></body></html>';
+  var w=window.open('','_blank'); if(w){w.document.write(html);w.document.close();}
+};
+
+window.saveDayAttendance=async function(date){
+  try{
+    await Promise.all((state.staff||[]).map(function(e){
+      var key=date+'-'+e.id;
+      var st=state.attendance[key]||'P';
+      state.attendance[key]=st;
+      return apiCall('/api/attendance','POST',{date:date,empId:e.id,status:st});
+    }));
+    showToast('Attendance saved for '+date,'success');
+    renderPage();
+  }catch(err){alert('Failed to save attendance: '+err.message);}
+};
+
+function renderAttendanceDaily(){
   var d=state.attDate||today();
   var dayOfWeek=new Date(d).getDay();
   var isWeekend=dayOfWeek===0; // Sunday
@@ -2241,7 +2356,7 @@ function renderAttendance(){
   var holidayName=isHoliday?state.holidays[d]:'';
 
   return '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:12px">'+
-  '<div><div class="section-title">Daily Attendance</div><div class="section-sub">Click employee card to cycle P → A → H</div></div>'+
+  '<div><div class="section-title">Daily Attendance</div><div class="section-sub">Click employee card to cycle P → A → H, then press Save Attendance</div></div>'+
   '<div class="form-row" style="gap:10px">'+
   '<input type="date" value="'+d+'" id="attDatePicker" onchange="state.attDate=this.value;renderPage()" style="padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-family:inherit">'+
   (isWeekend?'<span class="badge badge-amber">Sunday — Weekly Off</span>':'')+
@@ -2262,7 +2377,8 @@ function renderAttendance(){
   // Attendance grid
   '<div class="card" style="margin-bottom:16px"><div class="card-header">'+
   '<div class="card-title">Mark Attendance — '+new Date(d+'T00:00:00').toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</div>'+
-  '<div class="gap-12"><span class="badge badge-green">P = Present</span><span class="badge badge-red">A = Absent</span><span class="badge badge-amber">H = Half Day</span></div>'+
+  '<div class="gap-12"><span class="badge badge-green">P = Present</span><span class="badge badge-red">A = Absent</span><span class="badge badge-amber">H = Half Day</span>'+
+  '<button class="btn btn-primary btn-sm" onclick="saveDayAttendance(\''+d+'\')">&#128190; Save Attendance</button></div>'+
   '</div>'+
   '<div class="card-body"><div class="att-grid">'+
   state.staff.map(function(s){
