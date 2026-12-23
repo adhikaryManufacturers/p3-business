@@ -5087,11 +5087,17 @@ function renderOrders(){
       '<td class="fw600">'+fmt(grandTotal)+'</td>'+
       '<td style="font-size:11px;color:var(--text3);">'+fmtTS(inv.createdAt)+(inv.updatedAt?'<br><span style="font-size:10px">upd: </span>'+fmtTS(inv.updatedAt):'')+' </td>'+
       '<td><div class="gap-12">'+
-        (!inv.delivered?'<button class="btn btn-primary btn-sm" onclick="showDeliveryModal(\''+inv.id+'\')">Mark Delivered</button>':'<button class="btn btn-secondary btn-sm" onclick="showInvoicePreview(\''+inv.id+'\')">View</button>')+
+        (!inv.delivered?'<button class="btn btn-primary btn-sm" onclick="showDeliveryModal(\''+inv.id+'\')">Mark Delivered</button>':'<button class="btn btn-secondary btn-sm" onclick="showInvoicePreview(\''+inv.id+'\')">View</button>'+
+          (getInvoiceDue(inv)>0?'<button class="btn btn-sm" style="background:#1a73e8;color:#fff" onclick="goRecordPayment(\''+inv.id+'\')">&#128176; Record Payment</button>':'<span class="badge badge-green">&#10003; Paid</span>'))+
       '</div></td></tr>';
   }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No records found</td></tr>')
   +'</tbody></table></div></div>';
 }
+
+window.goRecordPayment=function(invId){
+  navigate('customer-payments');
+  setTimeout(function(){showRecordPaymentModal(invId);},150);
+};
 
 function showDeliveryModal(invId){
   var inv=state.invoices.find(function(i){return String(i.id)===String(invId);});
