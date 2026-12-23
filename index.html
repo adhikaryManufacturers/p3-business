@@ -5911,6 +5911,7 @@ function renderCustomerOrders(){
         '<button class="btn btn-secondary btn-sm" onclick="showOrderDetailModal(\''+o.id+'\')">View</button>'+
         (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-primary btn-sm" onclick="showEditOrderModal(\''+o.id+'\')">Edit</button>':'')+
         (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-sm" style="background:var(--primary);color:#fff;padding:5px 10px;font-size:12px;border-radius:8px;border:none;cursor:pointer" onclick="generateInvoiceFromOrder(\''+ o.id +'\')">&#9998; Invoice</button>':'')+
+        (o.status==='invoiced'?'<button class="btn btn-sm" disabled style="background:#e5e7eb;color:#6b7280;padding:5px 10px;font-size:12px;border-radius:8px;border:none;cursor:not-allowed" title="Invoice already generated">&#10003; Invoice Generated'+(o.invoiceId?' #'+o.invoiceId:'')+'</button>':'')+
         (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-danger btn-sm" onclick="cancelOrder(\''+ o.id +'\')">Cancel</button>':'')+
         (o.status==='cancelled'?'<span style="font-size:11px;color:#e24b4a;font-style:italic">Cancelled</span>':'')+
         '<button class="btn btn-ghost btn-sm" onclick="deleteOrder(\''+o.id+'\')">Del</button>'+
@@ -6344,6 +6345,7 @@ async function deleteBrokenOrders(){
 function generateInvoiceFromOrder(orderId){
   var o=getCustOrder(orderId);
   if(!o||!o.id){alert('Order not found.');return;}
+  if(o.status==='invoiced'&&o.invoiceId){alert('Invoice #'+o.invoiceId+' is already generated for this order.');return;}
   if(!o.custId&&o.prospectId){
     convertToCustomer(o.prospectId,true);
     o=getCustOrder(orderId);
@@ -6382,10 +6384,11 @@ function generateInvoiceFromOrder(orderId){
 }
 window.generateInvoiceFromOrder=generateInvoiceFromOrder;
 
-function _doGenerateInvoiceFromOrder(orderId, mode){
+async function _doGenerateInvoiceFromOrder(orderId, mode){
   orderId=String(orderId);
   var o=getCustOrder(orderId);
   if(!o||!o.id){alert('Order not found.');return;}
+  if(o.status==='invoiced'&&o.invoiceId){alert('Invoice #'+o.invoiceId+' is already generated for this order.');return;}
 
   // If prospect — auto-convert silently (no confirm needed)
   if(!o.custId&&o.prospectId){
@@ -6398,15 +6401,21 @@ function _doGenerateInvoiceFromOrder(orderId, mode){
   // Build invoice items from order items
   var invItems=(o.items||[]).map(function(item){
     var p=getProduct(item.productId);
-    return {id:Date.now()+Math.random(),productId:item.productId,desc:p.name||'',qty:item.qty,unit:item.unit||'Pcs',rate:item.rate};
+    var eMeta={};try{if(p&&p.stockMeta)eMeta=JSON.parse(p.stockMeta);}catch(e){}
+    var extra={u:item.qtyUnit||'Pkt',c:item.qtyCount||1,ppu:parseFloat(eMeta.pktPerUnit)||1,pcs:parseFloat(eMeta.pcsPerPkt)||parseFloat(eMeta.count)||1};
+    return {id:Date.now()+Math.random(),productId:item.productId,desc:(p.name||'')+'__inv__'+JSON.stringify(extra),qty:item.qty,unit:item.unit||'Pcs',rate:item.rate,qtyUnit:item.qtyUnit||'Pkt',qtyCount:item.qtyCount||1,billingPkts:item.billingPkts};
   });
 
   // Get previous outstanding for this customer (only if 'standard' mode)
   var prev=(mode==='individual')?0:getCustomerTotalDue(o.custId);
 
   // Create invoice directly — no navigation to create-invoice page needed
+  var prevRef=null;
+  if(prev>0){
+    var _cp=sortDesc(state.invoices.filter(function(i){return String(i.custId)===String(o.custId)&&i.status!=='cancelled'&&i.status!=='paid'&&!i.cfInvoiceId;}),'id');
+    if(_cp.length) prevRef=_cp[0].id;
+  }
   var newInv={
-    id:state.nextInvoiceId,
     custId:o.custId,
     date:today(),
     deliveryDate:o.deliveryDate,
@@ -6416,22 +6425,31 @@ function _doGenerateInvoiceFromOrder(orderId, mode){
     gstRate:12,
     paid:0,
     prevOutstanding:prev,
+    prevFromInvoice:prevRef,
     status:'unpaid',
     delivered:false,
     deliveredDate:null,
     fromOrderId:orderId,  // track source order
     createdAt:nowISO()
   };
-  state.invoices.push(newInv);
-  var newInvId=state.nextInvoiceId;
-  state.nextInvoiceId++;
+  var newInvId;
+  try{
+    // Save to database so it shows on Invoices, Dues, History and every other page
+    var savedInv=await apiCall('/api/invoices','POST',newInv);
+    newInv=savedInv;
+    newInvId=savedInv.id;
+    state.invoices.push(savedInv);
+  }catch(e){alert('Failed to create invoice: '+e.message);return;}
 
-  // Mark order as invoiced
-  markOrderInvoiced(orderId, newInvId);
+  // Mark order as invoiced (and save it)
+  await markOrderInvoiced(orderId, newInvId);
 
   // Auto-confirm customer status
-  var cust=state.customers.find(function(c){return c.id===o.custId;});
-  if(cust) cust.status='confirmed';
+  var cust=state.customers.find(function(c){return String(c.id)===String(o.custId);});
+  if(cust){
+    cust.status='confirmed';
+    apiCall('/api/customers/'+cust.id,'PUT',cust).catch(function(){});
+  }
 
   saveToStorage();
   renderPage();
@@ -6469,9 +6487,12 @@ function _doGenerateInvoiceFromOrder(orderId, mode){
 window._doGenerateInvoiceFromOrder=_doGenerateInvoiceFromOrder;
 
 // Hook: after invoice generated from create-invoice page, mark order as invoiced
-function markOrderInvoiced(orderId,invId){
+async function markOrderInvoiced(orderId,invId){
   var o=getCustOrder(orderId);
-  if(o&&o.id){o.status='invoiced';o.invoiceId=invId;}
+  if(o&&o.id){
+    o.status='invoiced';o.invoiceId=invId;o.updatedAt=nowISO();
+    try{await apiCall('/api/orders/'+String(o.id),'PUT',o);}catch(e){console.error('Order update failed:',e.message);}
+  }
 }
 function showCustOrdersModal(id,type){
   var isProspect=type==='prospect';
