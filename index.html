@@ -1045,6 +1045,34 @@ function numToWords(n){
 }
 
 // Get staff salary already paid for a given month
+function leaveYearRange(refMonth){
+  // Leave year runs 1 Dec -> 30 Nov
+  refMonth=refMonth||today().slice(0,7);
+  var y=parseInt(refMonth.slice(0,4)),m=parseInt(refMonth.slice(5,7));
+  var startY=(m===12)?y:y-1;
+  return {start:startY+'-12-01',end:(startY+1)+'-11-30',label:'Dec '+startY+' - Nov '+(startY+1)};
+}
+function getStaffLeaveInfo(empId, month){
+  // Quota is per leave year (1 Dec - 30 Nov). Absent = 1 day, Half Day = 0.5, from the attendance calendar.
+  month=month||today().slice(0,7);
+  var st=getStaff(empId);
+  var quota=(st.leaveQuota!=null)?parseFloat(st.leaveQuota):5;
+  var yr=leaveYearRange(month);
+  var monthStart=month+'-01', monthEnd=month+'-31';
+  var taken=0,takenBefore=0,takenThroughMonth=0;
+  Object.keys(state.attendance||{}).forEach(function(k){
+    var d=k.slice(0,10);
+    if(k.slice(11)!==String(empId)) return;
+    if(d<yr.start||d>yr.end) return;
+    var v=state.attendance[k], n=(v==='A')?1:(v==='H')?0.5:0;
+    if(!n) return;
+    taken+=n;
+    if(d<monthStart) takenBefore+=n;
+    if(d<=monthEnd) takenThroughMonth+=n;
+  });
+  var monthExtra=Math.max(0,takenThroughMonth-quota)-Math.max(0,takenBefore-quota);
+  return {quota:quota,taken:taken,balance:Math.max(0,quota-taken),extra:Math.max(0,taken-quota),monthExtra:monthExtra,yearLabel:yr.label};
+}
 function getStaffPaidForMonth(empId, month){
   return state.payrollRecords
     .filter(function(r){return r.empId===empId && r.month===month;})
@@ -2069,7 +2097,8 @@ function renderStaffDirectory(){
       return '<tr>'+
         '<td><div style="font-weight:600">'+s.name+'</div><div style="font-size:11px;color:var(--text3)">Since '+s.joiningDate+'</div></td>'+
         '<td>'+s.role+'</td><td>'+s.phone+'</td><td>'+fmt(s.salary)+'/mo</td>'+
-        '<td><span class="badge '+(s.leaveBalance>2?'badge-green':s.leaveBalance>0?'badge-amber':'badge-red')+'">'+s.leaveBalance+' days</span></td>'+
+        '<td>'+(function(){var L=getStaffLeaveInfo(s.id);return '<span class="badge '+(L.balance>2?'badge-green':L.balance>0?'badge-amber':'badge-red')+'" title="Leave year '+L.yearLabel+': quota '+L.quota+', taken '+L.taken+' (from attendance)">'+L.balance+' days</span>'+
+          '<div style="font-size:10px;color:var(--text3);margin-top:2px">Taken: '+L.taken+'/'+L.quota+' (yr)'+(L.extra>0?' | <span style="color:var(--red-400)">'+L.extra+' extra</span>':'')+'</div>';})()+'</td>'+
         '<td>'+(s.advance>0?'<span class="fc-red">'+fmt(s.advance)+'</span>':'—')+'</td>'+
         '<td>'+(pending>0?'<span class="fc-red fw600">'+fmt(pending)+'</span><div style="font-size:11px;color:var(--text3)">Unpaid balance</div>':'<span class="badge badge-green">All Clear</span>')+'</td>'+
         '<td><button class="btn btn-secondary btn-sm" onclick="showStaffPayHistory(\''+s.id+'\')">Payment History</button></td>'+
@@ -2224,7 +2253,7 @@ function showEditStaffModal(id){
     '<div class="form-group"><label>Role<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="text" id="ef-role" value="'+s.role+'"></div>'+
     '<div class="form-group"><label>Phone<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="text" id="ef-phone" value="'+s.phone+'"></div>'+
     '<div class="form-group"><label>Monthly Salary (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="ef-salary" value="'+s.salary+'"></div>'+
-    '<div class="form-group"><label>Leave Balance</label><input type="number" id="ef-leave" value="'+s.leaveBalance+'" min="0" max="15"></div>'+
+    '<div class="form-group"><label>Yearly Leave Quota (days, Dec 1 - Nov 30)</label><input type="number" id="ef-leave" value="'+(s.leaveQuota!=null?s.leaveQuota:5)+'" min="0" max="30"></div>'+
     '<div class="form-group"><label>Advance Balance (₹)</label><input type="number" id="ef-advance" value="'+s.advance+'"></div>'+
     '</div>',
     '<button class="btn btn-primary" onclick="saveEditStaff(\''+id+'\')">Update</button><button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
@@ -2235,7 +2264,7 @@ async function saveEditStaff(id){
   s.role=document.getElementById('ef-role').value;
   s.phone=document.getElementById('ef-phone').value;
   s.salary=parseFloat(document.getElementById('ef-salary').value)||0;
-  s.leaveBalance=parseInt(document.getElementById('ef-leave').value)||0;
+  s.leaveQuota=parseFloat(document.getElementById('ef-leave').value)||0;
   s.advance=parseFloat(document.getElementById('ef-advance').value)||0;
   try{
     s.updatedAt=nowISO();
@@ -2290,7 +2319,7 @@ function showPartPayModal(empId){
     '<div class="form-grid">'+
     '<div class="form-group"><label>For Month<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="month" id="pr-month" value="'+month+'"></div>'+
     '<div class="form-group"><label>Base Salary</label><input type="text" value="'+fmt(s.salary)+'" readonly style="background:var(--gray-50)"></div>'+
-    '<div class="form-group"><label>Extra Leave Days (absent beyond quota)</label><input type="number" id="pr-leave" value="0" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
+    '<div class="form-group"><label>Extra Leave Days (absent beyond quota) <span style="font-size:11px;color:var(--text3)">(from attendance: '+getStaffLeaveInfo(empId,month).taken+' taken in leave year / '+getStaffLeaveInfo(empId,month).quota+' yearly quota)</span></label><input type="number" id="pr-leave" value="'+getStaffLeaveInfo(empId,month).monthExtra+'" min="0" step="0.5" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
     '<div class="form-group"><label>Advance to Deduct (₹)</label><input type="number" id="pr-advance" value="'+Math.min(s.advance||0,s.salary||0)+'" min="0" oninput="syncPayFromAdvance(\''+empId+'\')"></div>'+
     '<div class="form-group"><label>Amount Paying Now (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="pr-paid" value="'+Math.max(0,(s.salary||0)-Math.min(s.advance||0,s.salary||0))+'" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
     '<div class="form-group"><label>Note</label><input type="text" id="pr-note" placeholder="e.g. Partial, advance adj."></div>'+
