@@ -6918,7 +6918,7 @@ function renderCustomerPayments(){
       :(cancelledInvs.length>0?"<span style=\"font-size:11px;color:var(--text3);font-style:italic\">No active invoices</span>":"—");
     var cancelledLabel=cancelledInvs.length>0?"<span style=\"font-size:11px;color:#e24b4a;font-weight:600\">"+cancelledInvs.length+"</span>":"—";
     var actionCell=latestInvP
-      ?"<button class=\"btn btn-primary btn-sm\" onclick=\"showCustomerPayModal("+c.id+")\" >Record Payment</button>"
+      ?"<button class=\"btn btn-primary btn-sm\" onclick=\"showCustomerPayModal('"+c.id+"')\" >Record Payment</button>"
       :(cancelledInvs.length>0
         ?"<span style=\"font-size:11px;color:var(--text3);font-style:italic\">No active invoices</span>"
         :"—");
