@@ -2208,14 +2208,22 @@ function showPartPayModal(empId){
     '<div class="form-group"><label>For Month<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="month" id="pr-month" value="'+month+'"></div>'+
     '<div class="form-group"><label>Base Salary</label><input type="text" value="'+fmt(s.salary)+'" readonly style="background:var(--gray-50)"></div>'+
     '<div class="form-group"><label>Extra Leave Days (absent beyond quota)</label><input type="number" id="pr-leave" value="0" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
-    '<div class="form-group"><label>Advance to Deduct (₹) <span style="font-size:11px;color:var(--text3)">(balance: '+fmt(s.advance||0)+')</span></label><input type="number" id="pr-advance" value="0" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
-    '<div class="form-group"><label>Amount Paying Now (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="pr-paid" value="'+s.salary+'" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
+    '<div class="form-group"><label>Advance to Deduct (₹)</label><input type="number" id="pr-advance" value="'+Math.min(s.advance||0,s.salary||0)+'" min="0" oninput="syncPayFromAdvance(\''+empId+'\')"></div>'+
+    '<div class="form-group"><label>Amount Paying Now (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="pr-paid" value="'+Math.max(0,(s.salary||0)-Math.min(s.advance||0,s.salary||0))+'" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
     '<div class="form-group"><label>Note</label><input type="text" id="pr-note" placeholder="e.g. Partial, advance adj."></div>'+
     '</div>'+
     '<div class="divider"></div>'+
     '<div id="pr-summary" style="background:var(--green-50);border-radius:8px;padding:12px;font-size:13px"></div>',
     '<button class="btn btn-primary" onclick="savePayroll(\''+empId+'\')">Record Payment</button><button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
   setTimeout(function(){updatePartPayCalc(empId);},50);
+}
+function syncPayFromAdvance(empId){
+  var st=getStaff(empId);
+  var leave=parseFloat((document.getElementById('pr-leave')||{}).value)||0;
+  var adv=parseFloat((document.getElementById('pr-advance')||{}).value)||0;
+  var net=Math.max(0,(st.salary||0)-leave*daysSalary(st.salary)-adv);
+  var pe=document.getElementById('pr-paid'); if(pe) pe.value=Math.round(net*100)/100;
+  updatePartPayCalc(empId);
 }
 function updatePartPayCalc(empId){
   var s=getStaff(empId);
@@ -2490,7 +2498,7 @@ function renderPayroll(){
       '<div class="metric-sub">'+pct+'% paid this month'+(pending>0?' | <span style="color:var(--red-400)">'+fmt(pending)+' total pending</span>':'')+'</div>'+
       '<div style="display:flex;justify-content:space-between;font-size:11px;margin-top:8px;padding-top:6px;border-top:1px dashed var(--border)">'+
         '<span>Advance taken: <strong>'+fmt(advTaken)+'</strong></span>'+
-        '<span>Balance: <strong style="color:'+((s.advance||0)>0?'var(--red-400)':'var(--primary)')+'">'+fmt(s.advance||0)+'</strong></span></div>'+
+        '<span>Balance (salary &minus; advance): <strong style="color:var(--primary)">'+fmt(Math.max(0,(s.salary||0)-(s.advance||0)))+'</strong></span></div>'+
       '<div style="font-size:10px;color:#1a73e8;margin-top:4px">Tap for advance history &rarr;</div></div>';
   }).join('')+
   '</div>'+
