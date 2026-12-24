@@ -778,7 +778,24 @@ function coWhoChange(el){
   onCoWhoChange();
 }
 function poVendorChange(el){onSelectAddNew(el,'vendors');}
-function payrollEmpChange(el){onSelectAddNew(el,'staff');}
+function payrollEmpChange(el){
+  if(el.value==='__add_new__'){onSelectAddNew(el,'staff');return;}
+  if(el.value) showPayrollChoiceModal(el.value);
+}
+function showPayrollChoiceModal(empId){
+  var st=getStaff(empId);
+  showModal('What would you like to do — '+(st.name||''),
+    '<div style="display:flex;flex-direction:column;gap:12px">'+
+    '<div style="border:1.5px solid #1a73e8;border-radius:10px;padding:14px 16px;cursor:pointer;background:#eef4ff" onclick="closeModal();showAdvanceModal(\''+empId+'\')">'+
+      '<div style="font-weight:700;font-size:14px;color:#1a73e8;margin-bottom:4px">&#128181; Advance Payment</div>'+
+      '<div style="font-size:12px;color:var(--text3)">Record an advance given to this employee. It is saved date-wise and added to the advance balance to be recovered from salary.</div></div>'+
+    '<div style="border:1.5px solid var(--primary);border-radius:10px;padding:14px 16px;cursor:pointer;background:var(--green-50)" onclick="closeModal();showPartPayModal(\''+empId+'\')">'+
+      '<div style="font-weight:700;font-size:14px;color:var(--primary);margin-bottom:4px">&#128179; Process Payroll</div>'+
+      '<div style="font-size:12px;color:var(--text3)">Pay salary for a month, with leave deduction and advance recovery.</div></div>'+
+    '</div>',
+    '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
+}
+window.showPayrollChoiceModal=showPayrollChoiceModal;
 function coWhoEditChange(el){onSelectAddNew(el,'customers');}
 function sortByCreatedDesc(arr){
   return arr.slice().sort(function(a,b){
@@ -2155,13 +2172,14 @@ async function deleteStaff(id){
 }
 
 // Part salary payment modal — shows all months with pending balance
+if(!state.advances) state.advances=[];
 function processPayrollForSelected(){
   var sel=document.getElementById('payroll-emp-select');
   if(!sel||!sel.value){
     alert('Please select an employee from the dropdown first.');
     return;
   }
-  showPartPayModal(parseInt(sel.value));
+  showPartPayModal(sel.value);
 }
 
 function showPartPayModal(empId){
@@ -2169,7 +2187,7 @@ function showPartPayModal(empId){
   var month=state.payrollMonth||new Date().toISOString().slice(0,7);
   // Build month history
   var monthMap={};
-  state.payrollRecords.filter(function(r){return r.empId===empId;}).forEach(function(r){
+  state.payrollRecords.filter(function(r){return String(r.empId)===String(empId);}).forEach(function(r){
     if(!monthMap[r.month]) monthMap[r.month]={baseSalary:r.baseSalary,deductions:0,advance:0,paid:0};
     monthMap[r.month].deductions+=r.deductions;
     monthMap[r.month].advance+=r.advance;
@@ -2190,7 +2208,7 @@ function showPartPayModal(empId){
     '<div class="form-group"><label>For Month<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="month" id="pr-month" value="'+month+'"></div>'+
     '<div class="form-group"><label>Base Salary</label><input type="text" value="'+fmt(s.salary)+'" readonly style="background:var(--gray-50)"></div>'+
     '<div class="form-group"><label>Extra Leave Days (absent beyond quota)</label><input type="number" id="pr-leave" value="0" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
-    '<div class="form-group"><label>Advance to Deduct (₹)</label><input type="number" id="pr-advance" value="0" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
+    '<div class="form-group"><label>Advance to Deduct (₹) <span style="font-size:11px;color:var(--text3)">(balance: '+fmt(s.advance||0)+')</span></label><input type="number" id="pr-advance" value="0" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
     '<div class="form-group"><label>Amount Paying Now (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="pr-paid" value="'+s.salary+'" min="0" oninput="updatePartPayCalc(\''+empId+'\')"></div>'+
     '<div class="form-group"><label>Note</label><input type="text" id="pr-note" placeholder="e.g. Partial, advance adj."></div>'+
     '</div>'+
@@ -2228,11 +2246,11 @@ async function savePayroll(empId){
   var note=document.getElementById('pr-note').value;
   var deductions=leaveDays*daysSalary(s.salary);
   var net=s.salary-deductions-advance;
-  var record={empId:empId,month:month,baseSalary:s.salary,deductions:deductions,advance:advance,paid:paid,status:paid>=net?'paid':'partial',paidDate:today(),note:note,createdAt:nowISO()};
+  var record={empId:s.id!=null?s.id:empId,month:month,baseSalary:s.salary,deductions:deductions,advance:advance,paid:paid,status:paid>=net?'paid':'partial',paidDate:today(),note:note,createdAt:nowISO()};
   try{
     var saved=await apiCall('/api/payroll','POST',record);
     state.payrollRecords.push(saved);
-    if(advance>0) s.advance=Math.max(0,s.advance-advance);
+    if(advance>0){ s.advance=Math.max(0,(s.advance||0)-advance); try{await apiCall('/api/staff/'+s.id,'PUT',s);}catch(e2){console.error(e2);} }
     closeModal();renderPage();
   }catch(e){alert('Failed to save payroll: '+e.message);}
 }
@@ -2458,6 +2476,7 @@ function renderPayroll(){
   buildSelectOpts(state.staff,function(s){return s.id;},function(s){return s.name;},null,
   'No staff yet','Add New Staff')+
   '</select>'+
+  '<button class="btn btn-secondary" style="background:#eef4ff;color:#1a73e8;border-color:#1a73e8" onclick="advanceForSelected()">&#128181; Advance</button>'+
   '<button class="btn btn-primary" onclick="processPayrollForSelected()">+ Process Payroll</button>'+
   '</div></div>'+
   '<div class="metrics" style="margin-bottom:20px">'+
@@ -2465,9 +2484,14 @@ function renderPayroll(){
     var paid=getStaffPaidForMonth(s.id,month);
     var pct=Math.min(100,Math.round(paid/s.salary*100));
     var pending=getStaffTotalUnpaidBalance(s.id);
-    return '<div class="metric"><div class="metric-label">'+s.name+'</div><div class="metric-value" style="font-size:15px">'+fmt(paid)+' / '+fmt(s.salary)+'</div>'+
+    var advTaken=getStaffAdvanceTaken(s.id);
+    return '<div class="metric" style="cursor:pointer" onclick="showAdvanceHistoryModal(\''+s.id+'\')" title="Click to view advance history"><div class="metric-label">'+s.name+'</div><div class="metric-value" style="font-size:15px">'+fmt(paid)+' / '+fmt(s.salary)+'</div>'+
       '<div class="progress-bar" style="margin:6px 0"><div class="progress-fill" style="width:'+pct+'%;background:'+(pct>=100?'var(--primary)':pct>50?'var(--amber-400)':'var(--red-400)')+'"></div></div>'+
-      '<div class="metric-sub">'+pct+'% paid this month'+(pending>0?' | <span style="color:var(--red-400)">'+fmt(pending)+' total pending</span>':'')+'</div></div>';
+      '<div class="metric-sub">'+pct+'% paid this month'+(pending>0?' | <span style="color:var(--red-400)">'+fmt(pending)+' total pending</span>':'')+'</div>'+
+      '<div style="display:flex;justify-content:space-between;font-size:11px;margin-top:8px;padding-top:6px;border-top:1px dashed var(--border)">'+
+        '<span>Advance taken: <strong>'+fmt(advTaken)+'</strong></span>'+
+        '<span>Balance: <strong style="color:'+((s.advance||0)>0?'var(--red-400)':'var(--primary)')+'">'+fmt(s.advance||0)+'</strong></span></div>'+
+      '<div style="font-size:10px;color:#1a73e8;margin-top:4px">Tap for advance history &rarr;</div></div>';
   }).join('')+
   '</div>'+
   '<div class="card"><div class="card-header"><div class="card-title">All Payment Transactions</div></div>'+
@@ -2482,16 +2506,89 @@ function renderPayroll(){
         '<td style="font-size:12px;color:var(--text3)">'+(r.note||'—')+'</td>'+
         '<td style="color:var(--text3)">'+r.paidDate+'</td>'+
         '<td style="font-size:11px;color:var(--text3);">'+fmtTS(r.createdAt)+' </td>'+
-        '<td><button class="btn btn-secondary btn-sm" onclick="showPayrollHistoryModal('+r.empId+',\''+r.month+'\')">View</button></td></tr>';
+        '<td><button class="btn btn-secondary btn-sm" onclick="showPayrollHistoryModal(\''+r.empId+'\',\''+r.month+'\')">View</button></td></tr>';
     }),
     'payroll-records',
     '<thead><tr><th>Employee</th><th>Month</th><th>Base</th><th>Leave Ded.</th><th>Advance</th><th>Paid</th><th>Status</th><th>Note</th><th>Date</th><th style="font-size:11px">Created</th><th>Action</th></tr></thead>'
   )+'</div>';
 }
 
+function getStaffAdvanceTaken(empId){
+  return (state.advances||[]).filter(function(a){return String(a.empId)===String(empId);}).reduce(function(t,a){return t+(parseFloat(a.amount)||0);},0);
+}
+window.advanceForSelected=function(){
+  var sel=document.getElementById('payroll-emp-select');
+  if(!sel||!sel.value||sel.value==='__add_new__'){alert('Please select an employee from the dropdown first.');return;}
+  showAdvanceModal(sel.value);
+};
+window.showAdvanceModal=function(empId){
+  var st=getStaff(empId);
+  showModal('Record Advance — '+(st.name||''),
+    '<div style="background:var(--amber-50);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:13px">Advance taken so far: <strong>'+fmt(getStaffAdvanceTaken(empId))+'</strong> &nbsp;|&nbsp; Balance to recover: <strong style="color:var(--red-400)">'+fmt(st.advance||0)+'</strong></div>'+
+    '<div class="form-grid">'+
+    '<div class="form-group"><label>Date<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="date" id="adv-date" value="'+today()+'"></div>'+
+    '<div class="form-group"><label>Advance Amount (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="adv-amt" min="1" placeholder="0"></div>'+
+    '<div class="form-group full"><label>Payment Mode</label><select id="adv-mode"><option>Cash</option><option>UPI</option><option>Bank Transfer</option></select></div>'+
+    '<div class="form-group full"><label>Note / Reason</label><input type="text" id="adv-note" placeholder="e.g. medical, festival, personal"></div>'+
+    '</div>',
+    '<button class="btn btn-primary" onclick="saveAdvance(\''+empId+'\')">Save Advance</button><button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
+};
+window.saveAdvance=async function(empId){
+  var st=getStaff(empId);
+  var date=(document.getElementById('adv-date')||{}).value;
+  var amt=parseFloat((document.getElementById('adv-amt')||{}).value)||0;
+  if(!date){alert('Please select a date');return;}
+  if(amt<=0){alert('Please enter a valid advance amount');return;}
+  var rec={empId:st.id,empName:st.name||'',date:date,amount:amt,mode:(document.getElementById('adv-mode')||{}).value||'Cash',note:(document.getElementById('adv-note')||{}).value||'',createdAt:nowISO()};
+  try{
+    var saved=await apiCall('/api/advances','POST',rec);
+    state.advances.push(saved);
+    st.advance=(parseFloat(st.advance)||0)+amt;
+    await apiCall('/api/staff/'+st.id,'PUT',st);
+    closeModal();renderPage();
+    showToast('Advance of '+fmt(amt)+' recorded for '+st.name,'success');
+  }catch(e){alert('Failed to save advance: '+e.message);}
+};
+window.deleteAdvance=async function(advId,empId){
+  if(!confirm('Delete this advance entry? The employee advance balance will be reduced accordingly.')) return;
+  var a=(state.advances||[]).find(function(x){return String(x.id)===String(advId);});
+  if(!a) return;
+  try{
+    await apiCall('/api/advances/'+advId,'DELETE');
+    state.advances=state.advances.filter(function(x){return String(x.id)!==String(advId);});
+    var st=getStaff(empId);
+    if(st&&st.id!=null){st.advance=Math.max(0,(parseFloat(st.advance)||0)-(parseFloat(a.amount)||0));await apiCall('/api/staff/'+st.id,'PUT',st);}
+    renderPage();showAdvanceHistoryModal(empId);
+  }catch(e){alert('Failed to delete: '+e.message);}
+};
+window.showAdvanceHistoryModal=function(empId){
+  var st=getStaff(empId);
+  var advs=(state.advances||[]).filter(function(a){return String(a.empId)===String(empId);})
+    .slice().sort(function(a,b){return (b.date||'')>(a.date||'')?1:(b.date||'')<(a.date||'')?-1:((b.createdAt||'')>(a.createdAt||'')?1:-1);});
+  var recs=(state.payrollRecords||[]).filter(function(r){return String(r.empId)===String(empId)&&(parseFloat(r.advance)||0)>0;})
+    .slice().sort(function(a,b){return (b.paidDate||'')>(a.paidDate||'')?1:-1;});
+  var taken=getStaffAdvanceTaken(empId);
+  var recovered=recs.reduce(function(t,r){return t+(parseFloat(r.advance)||0);},0);
+  var box=function(l,v,c){return '<div style="background:var(--gray-50);border-radius:8px;padding:10px;text-align:center"><div style="font-size:10px;color:var(--text3);margin-bottom:4px">'+l+'</div><div style="font-weight:700;color:'+c+'">'+fmt(v)+'</div></div>';};
+  showModal('Advance History — '+(st.name||''),
+    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px">'+
+      box('Total Advance Taken',taken,'#1a73e8')+box('Recovered from Salary',recovered,'var(--primary)')+box('Balance to Recover',st.advance||0,(st.advance||0)>0?'var(--red-400)':'var(--primary)')+
+    '</div>'+
+    '<div style="font-size:13px;font-weight:700;margin-bottom:6px">&#128181; Advances Given (date-wise)</div>'+
+    '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Mode</th><th>Note</th><th></th></tr></thead><tbody>'+
+    (advs.map(function(a){return '<tr><td>'+chDateFmt(a.date)+'</td><td class="fw600 fc-red">'+fmt(a.amount)+'</td><td>'+(a.mode||'—')+'</td><td style="font-size:12px;color:var(--text2)">'+(a.note||'—')+'</td>'+
+      '<td><button class="btn btn-ghost btn-sm" onclick="deleteAdvance(\''+a.id+'\',\''+empId+'\')" title="Delete">&#128465;</button></td></tr>';}).join('')||'<tr><td colspan="5" style="text-align:center;color:var(--text3);padding:16px;font-style:italic">No advances recorded yet</td></tr>')+
+    '</tbody></table></div>'+
+    '<div style="font-size:13px;font-weight:700;margin:14px 0 6px">&#128176; Recovered through Payroll</div>'+
+    '<div class="table-wrap"><table><thead><tr><th>Paid On</th><th>For Month</th><th>Advance Deducted</th></tr></thead><tbody>'+
+    (recs.map(function(r){return '<tr><td>'+chDateFmt(r.paidDate)+'</td><td>'+monthName(r.month)+'</td><td class="fw600 fc-green">'+fmt(r.advance)+'</td></tr>';}).join('')||'<tr><td colspan="3" style="text-align:center;color:var(--text3);padding:16px;font-style:italic">Nothing recovered yet</td></tr>')+
+    '</tbody></table></div>',
+    '<button class="btn btn-primary" onclick="closeModal();showAdvanceModal(\''+empId+'\')">+ Add Advance</button><button class="btn btn-ghost" onclick="closeModal()">Close</button>');
+};
+
 function showPayrollHistoryModal(empId, month){
   var s=getStaff(empId);
-  var records=sortDesc(state.payrollRecords.filter(function(r){return r.empId===empId&&r.month===month;}), 'id');
+  var records=sortDesc(state.payrollRecords.filter(function(r){return String(r.empId)===String(empId)&&r.month===month;}), 'id');
   var totalBase=records.length?records[0].baseSalary:0;
   var totalDeductions=records.reduce(function(a,r){return a+r.deductions;},0);
   var totalAdvance=records.reduce(function(a,r){return a+r.advance;},0);
@@ -9000,6 +9097,7 @@ async function loadFromStorage(){
   state.customerOrders = await safeGet('/api/orders');
   state.expenseEntries = await safeGet('/api/expenses');
   state.notes          = await safeGet('/api/notes');
+  state.advances       = await safeGet('/api/advances');
   console.log('Data loaded — staff:'+state.staff.length+' customers:'+state.customers.length+' products:'+state.products.length);
 }
 
