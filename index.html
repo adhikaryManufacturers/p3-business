@@ -1840,6 +1840,90 @@ function getMonthlyIncome(){
   var exp=getExpForDateRange(from,to);
   return Math.max(0,(totalSales-exp.total)*0.20);
 }
+// ===== Order lifecycle (Order -> Invoice -> Delivered -> Payment) =====
+function getOrderFlow(o){
+  var inv=o.invoiceId?state.invoices.find(function(i){return String(i.id)===String(o.invoiceId);}):null;
+  var chain=[];
+  var cur=inv;
+  while(cur&&chain.length<20){
+    chain.push(cur);
+    cur=cur.cfInvoiceId?state.invoices.find(function(i){return String(i.id)===String(cur.cfInvoiceId);}):null;
+  }
+  var last=chain.length?chain[chain.length-1]:null;
+  var paidState='none';
+  if(inv){
+    if(inv.status==='cancelled') paidState='cancelled';
+    else if(last&&last.status==='paid') paidState='paid';
+    else if(chain.some(function(i){return (parseFloat(i.paid)||0)>0;})) paidState='partial';
+    else paidState='pending';
+  }
+  return {order:o,inv:inv,chain:chain,last:last,delivered:!!(inv&&inv.delivered),deliveredDate:inv&&inv.deliveredDate,paidState:paidState,
+    due:last?getInvoiceDue(last):0};
+}
+function dashStep(done,label,onclick,partial){
+  var bg=done?'#d4edda':partial?'#fff3cd':'#f1f1ee';
+  var col=done?'#27500A':partial?'#8a6d00':'#999';
+  var ico=done?'&#10003;':partial?'&#9684;':'&#9675;';
+  return '<span onclick="event.stopPropagation();'+onclick+'" style="cursor:pointer;display:inline-block;background:'+bg+';color:'+col+';padding:3px 7px;border-radius:10px;font-size:10px;font-weight:700;margin:1px 2px 1px 0;white-space:nowrap">'+ico+' '+label+'</span>';
+}
+function dashOrderRow(o){
+  var f=getOrderFlow(o);
+  var name=o.custId?(getCustomer(o.custId).name||'—'):(getProspect(o.prospectId).name||'—');
+  var cancelled=o.status==='cancelled';
+  var steps;
+  if(cancelled){
+    steps='<span style="background:#f8d7da;color:#c0392b;padding:3px 8px;border-radius:10px;font-size:10px;font-weight:700">Cancelled</span>';
+  } else {
+    steps=dashStep(true,'Order',"navigate('customer-orders')")+
+      dashStep(!!f.inv,'Invoice',f.inv?"showInvoicePreview('"+f.inv.id+"')":"generateInvoiceFromOrder('"+o.id+"')")+
+      dashStep(f.delivered,'Delivered',"navigate('orders')")+
+      dashStep(f.paidState==='paid','Payment'+(f.paidState==='partial'?' (Part)':''),
+        f.inv?(f.due>0&&f.delivered?"goRecordPayment('"+f.last.id+"')":"navigate('customer-payments')"):"navigate('customer-orders')",f.paidState==='partial');
+  }
+  return '<tr style="cursor:pointer" onclick="showOrderTimelineModal(\''+o.id+'\')" title="Click to view order history">'+
+    '<td><strong>ORD#'+o.id+'</strong><div style="font-size:10px;color:var(--text3)">'+chDateFmt(o.date||o.createdAt)+'</div></td>'+
+    '<td>'+name+'</td><td>'+steps+'</td>'+
+    '<td><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();showOrderTimelineModal(\''+o.id+'\')">View</button></td></tr>';
+}
+window.showOrderTimelineModal=function(orderId){
+  var o=getCustOrder(orderId);
+  if(!o||!o.id){alert('Order not found.');return;}
+  var f=getOrderFlow(o);
+  var name=o.custId?(getCustomer(o.custId).name||'—'):(getProspect(o.prospectId).name||'—');
+  var ev=[];
+  ev.push({d:o.date||o.createdAt,ico:'&#128221;',t:'Order placed — ORD#'+o.id,sub:'Estimated value '+fmt(getOrderTotal(o))+(o.deliveryDate?' | Expected delivery '+chDateFmt(o.deliveryDate):'')+(o.notes?' | '+o.notes:'')});
+  if(o.status==='cancelled') ev.push({d:o.updatedAt||o.createdAt,ico:'&#10060;',t:'Order cancelled',sub:''});
+  f.chain.forEach(function(inv,idx){
+    ev.push({d:inv.date||inv.createdAt,ico:'&#129534;',t:(idx===0?'Invoice generated — #':'Balance carried forward — Invoice #')+inv.id,sub:'Invoice total '+fmt(getInvoiceGrand(inv))});
+    if(inv.delivered) ev.push({d:inv.deliveredDate||inv.updatedAt,ico:'&#128666;',t:'Delivered (Invoice #'+inv.id+')',sub:''});
+    var hist=inv.payHistory||[];
+    hist.forEach(function(h){ev.push({d:h.date,ico:'&#128176;',t:'Payment received — '+fmt(h.amount)+' (Invoice #'+inv.id+')',sub:(h.mode||'')+(h.note?' | '+h.note:'')});});
+    if(!hist.length&&(parseFloat(inv.paid)||0)>0) ev.push({d:inv.updatedAt,ico:'&#128176;',t:'Payment received — '+fmt(inv.paid)+' (Invoice #'+inv.id+')',sub:'Exact payment date was not recorded'});
+  });
+  ev.sort(function(a,b){return String(a.d||'')<String(b.d||'')?-1:1;});
+  var stage=function(done,l,sub){return '<div style="flex:1;text-align:center;min-width:70px"><div style="width:28px;height:28px;border-radius:50%;margin:0 auto 4px;line-height:28px;font-weight:700;font-size:13px;background:'+(done?'var(--primary)':'#e5e7eb')+';color:'+(done?'#fff':'#999')+'">'+(done?'&#10003;':'&#8226;')+'</div><div style="font-size:11px;font-weight:700;color:'+(done?'var(--primary)':'#999')+'">'+l+'</div><div style="font-size:10px;color:var(--text3)">'+(sub||'')+'</div></div>';};
+  var payLbl=f.paidState==='paid'?'Paid':f.paidState==='partial'?'Partial':f.inv?'Pending':'';
+  var footer='<button class="btn btn-secondary" onclick="closeModal();navigate(\'customer-orders\')">Open Orders</button>'+
+    (f.inv?'<button class="btn btn-secondary" onclick="closeModal();showInvoicePreview(\''+f.inv.id+'\')">View Invoice</button>':
+      (o.status!=='cancelled'?'<button class="btn btn-primary" onclick="closeModal();generateInvoiceFromOrder(\''+o.id+'\')">Generate Invoice</button>':''))+
+    (f.inv&&f.delivered&&f.due>0?'<button class="btn btn-sm" style="background:#1a73e8;color:#fff" onclick="closeModal();goRecordPayment(\''+f.last.id+'\')">Record Payment</button>':'')+
+    (f.inv&&!f.delivered?'<button class="btn btn-primary" onclick="closeModal();navigate(\'orders\')">Mark Delivered</button>':'')+
+    '<button class="btn btn-ghost" onclick="closeModal()">Close</button>';
+  showModal('Order History — ORD#'+o.id+' ('+name+')',
+    '<div style="display:flex;gap:6px;margin-bottom:18px;padding:12px;background:var(--gray-50);border-radius:10px">'+
+      stage(true,'Order','Generated')+stage(!!f.inv,'Invoice',f.inv?'#'+f.inv.id:'Not yet')+stage(f.delivered,'Delivered',f.delivered?chDateFmt(f.deliveredDate):'Pending')+stage(f.paidState==='paid','Payment',payLbl||'—')+
+    '</div>'+
+    '<div style="font-size:13px;font-weight:700;margin-bottom:8px">History (date-wise)</div>'+
+    '<div>'+ev.map(function(e,i){
+      return '<div style="display:flex;gap:12px;padding:9px 0;'+(i>0?'border-top:1px solid var(--border)':'')+'">'+
+        '<div style="font-size:18px;width:26px;text-align:center">'+e.ico+'</div>'+
+        '<div style="flex:1"><div style="font-weight:600;font-size:13px">'+e.t+'</div>'+(e.sub?'<div style="font-size:12px;color:var(--text2);margin-top:2px">'+e.sub+'</div>':'')+'</div>'+
+        '<div style="font-size:11px;color:var(--text3);white-space:nowrap">'+chDateFmt(e.d)+'</div></div>';
+    }).join('')+'</div>'+
+    (f.inv&&f.due>0?'<div style="margin-top:10px;background:var(--amber-50);border-radius:8px;padding:10px;font-size:12px;color:var(--amber-400);font-weight:600">Balance due: '+fmt(f.due)+'</div>':''),
+    footer);
+};
+
 function renderDashboard(){
   var totalVendorDue=state.vendors.reduce(function(s,v){return s+getVendorTotalDue(v.id);},0);
   var totalRevenue=state.invoices.reduce(function(s,i){return s+(i.paid||0);},0);
@@ -1869,11 +1953,10 @@ function renderDashboard(){
       (isCx?'Cancelled':inv.status==='paid'?'Paid':inv.paid>0?'Partial':'Unpaid')+'</span></td></tr>';
   }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No records found</td></tr>')
   +'</tbody></table></div></div>'+
-  '<div class="card"><div class="card-header"><div class="card-title">Staff Summary</div><button class="btn btn-secondary btn-sm" onclick="navigate(\'staff-directory\')">View All</button></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Leave</th><th>Pending Salary</th></tr></thead><tbody>'+
-  (state.staff.map(function(s){
-    var pending=getStaffTotalUnpaidBalance(s.id);
-    return '<tr style="cursor:pointer" onclick="navigate(\'payroll\')" title="Click to view payroll"><td><strong>'+s.name+'</strong></td><td>'+s.role+'</td><td><span class="badge '+(s.leaveBalance>2?'badge-green':s.leaveBalance>0?'badge-amber':'badge-red')+'">'+s.leaveBalance+' days</span></td><td>'+(pending>0?'<span class="fc-red fw600">'+fmt(pending)+'</span>':'<span class="badge badge-green">Cleared</span>')+'</td></tr>';
-  }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No records found</td></tr>')
+  '<div class="card"><div class="card-header"><div class="card-title">Recent Orders</div><button class="btn btn-secondary btn-sm" onclick="navigate(\'customer-orders\')">View All</button></div>'+
+  '<div style="font-size:11px;color:var(--text3);padding:0 16px 8px">Order &rarr; Invoice &rarr; Delivered &rarr; Payment &nbsp;(&#10003; = completed, tap a step to open it)</div>'+
+  '<div class="table-wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Progress</th><th></th></tr></thead><tbody>'+
+  (sortByCreatedDesc(state.customerOrders||[]).slice(0,6).map(function(o){return dashOrderRow(o);}).join('')||'<tr><td colspan="4" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No orders yet</td></tr>')
   +'</tbody></table></div></div></div>'+
   '<div style="margin-top:16px" class="card">'+
   '<div class="card-header"><div class="card-title">Product Stock Levels</div>'+
@@ -5117,6 +5200,7 @@ async function savePaymentRecord(invId){
   var due=getInvoiceDue(inv);
   var remaining=Math.max(0,due-amount);
   inv.paid=(inv.paid||0)+amount;
+  inv.payHistory=(inv.payHistory||[]).concat([{date:(document.getElementById('rp-date')||{}).value||today(),amount:amount,mode:(document.getElementById('rp-mode')||{}).value||'',note:(document.getElementById('rp-note')||{}).value||''}]);
   try{
     if(remaining<=0){
       inv.status='paid';
@@ -7096,12 +7180,16 @@ async function saveCustomerPay(custId){
   var invId=parseInt(document.getElementById('cp-inv').value);
   var amount=parseFloat(document.getElementById('cp-amount').value)||0;
   if(amount<=0){alert('Please enter a valid amount.');return;}
+  var _cpDate=(document.getElementById('cp-date')||{}).value||today();
+  var _cpMode=(document.getElementById('cp-mode')||{}).value||'';
+  var _cpNote=(document.getElementById('cp-note')||{}).value||'';
   closeModal();
   var inv=state.invoices.find(function(i){return String(i.id)===String(invId);});
   if(!inv){alert('Invoice not found.');return;}
   var due=getInvoiceDue(inv);
   var remaining=Math.max(0,due-amount);
   inv.paid=(inv.paid||0)+amount;
+  inv.payHistory=(inv.payHistory||[]).concat([{date:_cpDate,amount:amount,mode:_cpMode,note:_cpNote}]);
   try{
     if(remaining<=0){
       inv.status='paid';
