@@ -797,21 +797,26 @@ function showPayrollChoiceModal(empId){
 }
 window.showPayrollChoiceModal=showPayrollChoiceModal;
 function coWhoEditChange(el){onSelectAddNew(el,'customers');}
+function _natCmp(x,y){return String(x==null?'':x).localeCompare(String(y==null?'':y),undefined,{numeric:true});}
 function sortByCreatedDesc(arr){
-  return arr.slice().sort(function(a,b){
+  // LIFO: last created first. Falls back to id (natural/numeric order) when no createdAt.
+  return (arr||[]).slice().sort(function(a,b){
     var ac=a.createdAt||'',bc=b.createdAt||'';
-    if(ac&&bc) return bc.localeCompare(ac);
-    if(ac) return -1; if(bc) return 1;
-    return (parseInt(b.id)||0)-(parseInt(a.id)||0);
+    if(ac&&bc&&ac!==bc) return bc<ac?-1:1;
+    if(ac&&!bc) return -1; if(bc&&!ac) return 1;
+    return _natCmp(b.id,a.id);
   });
 }
 function sortDesc(arr,field){
-  return arr.slice().sort(function(a,b){
-    var av=a[field]||0,bv=b[field]||0;
-    if(typeof av==='string') return bv.localeCompare(av);
+  if(!field||field==='id') return sortByCreatedDesc(arr);
+  return (arr||[]).slice().sort(function(a,b){
+    var av=a[field],bv=b[field];
+    if(av==null) av=''; if(bv==null) bv='';
+    if(typeof av==='string'||typeof bv==='string') return _natCmp(bv,av);
     return bv-av;
   });
 }
+
 function today(){return new Date().toISOString().split('T')[0];}
 function nowISO(){return new Date().toISOString();}
 function fmtTS(iso){
@@ -1959,7 +1964,7 @@ function renderDashboard(){
   var activeStaff=state.staff.filter(function(s){return s.active;}).length;
   var pendingOrders=state.invoices.filter(function(i){return !i.delivered;}).length;
   var lowStock=state.products.filter(function(p){return p.stock<100;}).length;
-  var recentInv=[].concat(state.invoices).sort(function(a,b){return b.id-a.id;}).slice(0,5);
+  var recentInv=sortByCreatedDesc(state.invoices).slice(0,5);
   return '<div class="section-title">Good morning 🌿</div><div class="section-sub">P3 Business Suite — Overview</div>'+
   '<div class="metrics">'+
   '<div class="metric green" style="cursor:pointer" onclick="navigate(\'invoices\')"><div class="metric-label">Total Revenue</div><div class="metric-value">'+fmt(totalRevenue)+'</div><div class="metric-sub">Collected from invoices</div><div class="metric-sub" style="color:var(--primary);font-size:10px;margin-top:3px">Tap to view invoices &#8594;</div></div>'+
@@ -1981,7 +1986,7 @@ function renderDashboard(){
       (isCx?'Cancelled':inv.status==='paid'?'Paid':inv.paid>0?'Partial':'Unpaid')+'</span></td></tr>';
   }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No records found</td></tr>')
   +'</tbody></table></div></div>'+
-  '<div class="card"><div class="card-header"><div class="card-title">Recent Orders</div><button class="btn btn-secondary btn-sm" onclick="navigate(\'customer-orders\')">View All</button></div>'+
+  '<div class="card"><div class="card-header"><div class="card-title">Recent Orders</div><div class="gap-12"><button class="btn btn-primary btn-sm" onclick="showCreateOrderModal(null,null)">+ Create Order</button><button class="btn btn-secondary btn-sm" onclick="navigate(\'customer-orders\')">View All</button></div></div>'+
   '<div style="font-size:11px;color:var(--text3);padding:0 16px 8px">Order &rarr; Invoice &rarr; Delivered &rarr; Payment &nbsp;(&#10003; = completed, tap a step to open it)</div>'+
   '<div class="table-wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Progress</th><th></th></tr></thead><tbody>'+
   (sortByCreatedDesc(state.customerOrders||[]).slice(0,6).map(function(o){return dashOrderRow(o);}).join('')||'<tr><td colspan="4" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No orders yet</td></tr>')
@@ -1998,7 +2003,7 @@ function renderDashboardStock(){
   if(!state.dashStockPage) state.dashStockPage=1;
   var PAGE_SIZE=10;
   var TYPES=['All','Plate','Cup','Plastic Glass','Bowls','Others'];
-  var allProducts=[].concat(state.products).sort(function(a,b){return (a.name||'').localeCompare(b.name||'');});
+  var allProducts=sortByCreatedDesc(state.products);
   var lowStockItems=allProducts.filter(function(p){return p.stock<100;});
   var tab=state.dashStockTab;
   var filtered=tab==='Low Stock'?lowStockItems:
@@ -2861,7 +2866,7 @@ function renderProducts(){
   '<div class="card"><div class="table-wrap"><table><thead><tr>'+
   '<th>Product Name</th><th>Type</th><th>Size</th><th>HSN</th><th>Stock</th><th>Price/Pkt</th><th style="font-size:11px;white-space:nowrap">Created / Updated</th><th>Actions</th>'+
   '</tr></thead><tbody id="prod-tbody">'+
-  ([].concat(filtered).sort(function(a,b){return (a.name||'').localeCompare(b.name||'');}).map(function(p){
+  (sortByCreatedDesc(filtered).map(function(p){
     return prodRowHTML(p);
   }).join('')||
   '<tr><td colspan="8" style="text-align:center;color:var(--text3);padding:32px;font-style:italic">'+
@@ -4371,6 +4376,7 @@ function renderInvoices(){
   return '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:12px">'+
   '<div><div class="section-title">All Invoices</div><div class="section-sub">Complete invoice history with carry-forward tracking</div></div>'+
   '<div class="gap-12">'+
+  '<button class="btn btn-secondary" onclick="showCreateOrderModal(null,null)">+ Create Order</button>'+
   '<button class="btn btn-primary" onclick="navigate(\'create-invoice\')">+ New Invoice</button>'+
   ((state.invoices||[]).some(function(i){return i.custId&&!getCustomer(i.custId).name;})?'<button class="btn btn-sm" style="background:#7f1d1d;color:#fff;border:none;border-radius:8px;padding:7px 14px;cursor:pointer;font-size:13px" onclick="deleteBrokenInvoices()">🗑 Remove Broken Records</button>':'')+
   '</div></div>'+
@@ -5285,7 +5291,8 @@ async function savePaymentRecord(invId){
 
 // ===================== ORDERS =====================
 function renderOrders(){
-  return '<div style="margin-bottom:20px"><div class="section-title">Order List</div><div class="section-sub">Track and confirm deliveries</div></div>'+
+  return '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:12px"><div><div class="section-title">Order List</div><div class="section-sub">Track and confirm deliveries</div></div>'+
+  '<button class="btn btn-secondary" onclick="showCreateOrderModal(null,null)">+ Create Order</button></div>'+
   '<div class="card"><div class="table-wrap"><table><thead><tr>'+
   '<th>Invoice #</th><th>Date</th><th>Customer</th><th>Delivery Due</th><th>Delivery Status</th><th>Total</th><th style="font-size:11px;white-space:nowrap">Created / Updated</th><th>Action</th>'+
   '</tr></thead><tbody>'+
@@ -5439,6 +5446,7 @@ function renderCustomers(){
   (activeFilter!=='all'?'<button class="btn btn-ghost btn-sm" data-f="all" onclick="setCustFilter(this.dataset.f)">&#10005; Clear Filter</button>':'')+
   '<button class="btn btn-secondary" onclick="navigate(\'crm\')">&#128270; CRM</button>'+
   '<button class="btn btn-secondary" onclick="navigate(\'customer-orders\')">&#128203; Orders</button>'+
+  '<button class="btn btn-primary" onclick="showCreateOrderModal(null,null)">+ Create Order</button>'+
   '<button class="btn btn-primary" onclick="showAddCustomerModal()">+ Add Customer</button>'+
   '</div></div>'+
   '<div class="metrics" style="margin-bottom:16px">'+
@@ -5481,6 +5489,7 @@ function renderCustomers(){
       '<td style="font-size:11px;color:var(--text3);">'+fmtTS(c.createdAt)+(c.updatedAt?'<br><span style="font-size:10px">upd: </span>'+fmtTS(c.updatedAt):'')+' </td>'+
       '<td><div class="gap-12">'+
         '<button class="btn btn-secondary btn-sm" data-eid="'+c.id+'" onclick="showEditCustomerModal(this.dataset.eid)">Edit</button>'+
+        '<button class="btn btn-secondary btn-sm" data-oid="'+c.id+'" onclick="showCreateOrderModal(null,this.dataset.oid)">+ Order</button>'+
         '<button class="btn btn-primary btn-sm" data-cid="'+c.id+'" onclick="goToCreateInvoice(this.dataset.cid)">+ Invoice</button>'+
         '<button class="btn btn-sm" style="background:#6c47d4;color:#fff" data-hid="'+c.id+'" onclick="showCustomerHistory(this.dataset.hid)">&#128203; History</button>'+
         '<button class="btn btn-danger btn-sm" data-did="'+c.id+'" onclick="deleteCustomer(this.dataset.did)">Del</button>'+
@@ -5563,7 +5572,7 @@ function renderSalesDashboard(){
   var allInvoices=state.invoices||[];
 
   // Contacted in range = prospects whose contactedOn is in range
-  var contacted=allProspects.filter(function(p){return p.contactedOn>=from&&p.contactedOn<=to;});
+  var contacted=sortByCreatedDesc(allProspects.filter(function(p){return p.contactedOn>=from&&p.contactedOn<=to;}));
   var reachedOutInRange=contacted.filter(function(p){return p.crmStatus==='reached-out';});
   var orderGivenInRange=contacted.filter(function(p){return p.crmStatus==='order-given';});
 
@@ -5573,7 +5582,7 @@ function renderSalesDashboard(){
   });
 
   // Orders in range
-  var ordersInRange=allOrders.filter(function(o){return o.date>=from&&o.date<=to;});
+  var ordersInRange=sortByCreatedDesc(allOrders.filter(function(o){return o.date>=from&&o.date<=to;}));
   var pendingOrders=ordersInRange.filter(function(o){return o.status==='pending';});
   var invoicedOrders=ordersInRange.filter(function(o){return o.status==='invoiced';});
   var orderValue=ordersInRange.reduce(function(s,o){return s+getOrderTotal(o);},0);
@@ -5759,7 +5768,7 @@ function renderAllContacts(){
     var orderVal=orders.reduce(function(s,o){return s+getOrderTotal(o);},0);
     allContacts.push({
       id:'p_'+p.id,name:p.name,phone:p.phone,address:p.address,
-      contactedOn:p.contactedOn,
+      contactedOn:p.contactedOn,createdAt:p.createdAt,
       stage:p.crmStatus==='order-given'?'order-given':'reached-out',
       stageBadge:p.crmStatus==='order-given'?'badge-blue':'badge-amber',
       stageLabel:p.crmStatus==='order-given'?'Order Given':'Reached Out',
@@ -5778,7 +5787,7 @@ function renderAllContacts(){
     var firstInv=invs.length?invs.reduce(function(a,b){return a.date<b.date?a:b;}):null;
     allContacts.push({
       id:'c_'+c.id,name:c.name,phone:c.phone,address:c.address,
-      contactedOn:firstInv?firstInv.date:(c.addedOn||'—'),
+      contactedOn:firstInv?firstInv.date:(c.addedOn||'—'),createdAt:c.createdAt,
       stage:c.status||'confirmed',
       stageBadge:c.status==='confirmed'?'badge-green':'badge-amber',
       stageLabel:c.status==='confirmed'?'Confirmed':'New Customer',
@@ -5796,7 +5805,7 @@ function renderAllContacts(){
   });
 
   // Sort by contactedOn desc
-  filtered.sort(function(a,b){return (b.contactedOn||'').localeCompare(a.contactedOn||'');});
+  filtered=sortByCreatedDesc(filtered);
 
   var totalContacts=allContacts.length;
   var reachedOut=allContacts.filter(function(c){return c.stage==='reached-out';}).length;
@@ -5854,7 +5863,7 @@ function renderAllContacts(){
         var l=o.status==='invoiced'?'&#10003; Placed':o.status==='cancelled'?'Cancelled':'Pending';
         return '<div style="margin-bottom:3px"><span class="badge '+s+'" style="cursor:pointer" onclick="showOrderDetailModal(\''+o.id+'\')">ORD#'+o.id+' — '+l+'</span></div>';
       }).join(''):
-      '<button class="btn btn-primary btn-sm" onclick="showCreateOrderModal('+(c.type==='prospect'?c.rawId:'null')+','+(c.type==='customer'?c.rawId:'null')+')">+ Place Order</button>';
+      '<button class="btn btn-primary btn-sm" onclick="showCreateOrderModal('+(c.type==='prospect'?"\''+c.rawId+'\'":'null')+','+(c.type==='customer'?"\''+c.rawId+'\'":'null')+')">+ Place Order</button>';
 
     var invCell=hasInvoices?
       '<div style="display:flex;flex-direction:column;gap:3px">'+
@@ -5896,7 +5905,7 @@ function renderAllContacts(){
           (invoicedOrder?'<button class="btn btn-secondary btn-sm" onclick="showInvoicePreview(\''+ invoicedOrder.invoiceId +'\')">View Invoice</button>':'')))+
           (hasInvoices||invoicedOrder?'<button class="btn btn-ghost btn-sm" onclick="showCustOrdersModal(\''+c.rawId+'\',\'prospect\')">Orders</button>':''):
           '<button class="btn btn-secondary btn-sm" onclick="showEditCustomerModal(\''+c.rawId+'\')">Edit</button>'+
-          '<button class="btn btn-primary btn-sm" onclick="showCreateOrderModal(null,'+c.rawId+')">+ Order</button>'+
+          '<button class="btn btn-primary btn-sm" onclick="showCreateOrderModal(null,\''+c.rawId+'\')">+ Order</button>'+
           (hasInvoices?'<button class="btn btn-ghost btn-sm" onclick="navigate(\'invoices\')">Invoices</button>':'')+
           payBtn)+
       '</div></td></tr>';
@@ -6149,7 +6158,8 @@ function renderCustomerOrders(){
     if(filter==='prospects') return !!o.prospectId;
     if(filter==='customers') return !!o.custId;
     return true;
-  }).sort(function(a,b){return new Date(b.date)-new Date(a.date);});
+  });
+  filtered=sortByCreatedDesc(filtered);
 
   var pendingCount=orders.filter(function(o){return o.status==='pending';}).length;
   var invoicedCount=orders.filter(function(o){return o.status==='invoiced';}).length;
@@ -6798,6 +6808,7 @@ function showCustOrdersModal(id,type){
   var orders=(state.customerOrders||[]).filter(function(o){
     return isProspect?(o.prospectId!=null&&String(o.prospectId)===String(id)):(o.custId!=null&&String(o.custId)===String(id));
   });
+  orders=sortByCreatedDesc(orders);
   var name=isProspect?(getProspect(id).name||'—'):(getCustomer(id).name||'—');
   showModal('Orders — '+name,
     '<div class="table-wrap"><table><thead><tr><th>Order#</th><th>Date</th><th>Delivery</th><th>Items</th><th>Est. Total</th><th>Order Status</th><th>Invoice Status</th><th>Action</th></tr></thead><tbody>'+
@@ -6821,7 +6832,7 @@ function showCustOrdersModal(id,type){
         '</td></tr>';
     }).join(''):'<tr><td colspan="8" style="text-align:center;color:var(--text3);padding:20px">No orders yet for this customer</td></tr>')+
     '</tbody></table></div>',
-    '<button class="btn btn-primary" onclick="closeModal();showCreateOrderModal('+(isProspect?id:'null')+','+(isProspect?'null':id)+')">+ New Order</button>'+
+    '<button class="btn btn-primary" onclick="closeModal();showCreateOrderModal('+(isProspect?"\''+id+'\'":'null')+','+(isProspect?'null':"\''+id+'\'")+')">+ New Order</button>'+
     '<button class="btn btn-ghost" onclick="closeModal()">Close</button>');
 }
 
@@ -6843,6 +6854,7 @@ function renderCustomerDues(){
       '<td><span class="fc-red fw600" style="font-size:15px">'+fmt(due)+'</span></td>'+
       '<td><div class="gap-12">'+
         '<button class="btn btn-primary btn-sm" onclick="showCustomerPayModal(\''+c.id+'\')">Record Payment</button>'+
+        '<button class="btn btn-secondary btn-sm" onclick="showCreateOrderModal(null,\''+c.id+'\')">+ Order</button>'+
         '<button class="btn btn-sm" style="background:#6c47d4;color:#fff" data-hid="'+c.id+'" onclick="showCustomerHistory(this.dataset.hid)">&#128203; History</button>'+
       '</div></td></tr>';
   }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:24px;font-style:italic">No records found</td></tr>')+'"</tbody></table></div></div>';
@@ -7019,6 +7031,7 @@ function renderCustomerHistory(){
       }).join('')+
     '</select>'+
     (cust?
+      '<button class="btn btn-secondary btn-sm" style="white-space:nowrap" onclick="showCreateOrderModal(null,\''+cust.id+'\')">+ Create Order</button>'+
       '<button class="btn btn-sm" style="background:#6c47d4;color:#fff;white-space:nowrap" onclick="showAddCustNoteModal(\''+cust.id+'\',\''+((cust.name||'').replace(/'/g,'\\\''))+'\')">📝 Add Note</button>'+
       '<button class="btn btn-sm" style="background:#c0392b;color:#fff;white-space:nowrap" onclick="printCustomerHistory(\''+cust.id+'\')">🖨️ PDF / Print</button>':'')+
     '</div></div>';
@@ -7211,7 +7224,7 @@ function renderCustomerPayments(){
       :(cancelledInvs.length>0?"<span style=\"font-size:11px;color:var(--text3);font-style:italic\">No active invoices</span>":"—");
     var cancelledLabel=cancelledInvs.length>0?"<span style=\"font-size:11px;color:#e24b4a;font-weight:600\">"+cancelledInvs.length+"</span>":"—";
     var actionCell=latestInvP
-      ?"<button class=\"btn btn-primary btn-sm\" onclick=\"showCustomerPayModal('"+c.id+"')\" >Record Payment</button>"
+      ?"<button class=\"btn btn-primary btn-sm\" onclick=\"showCustomerPayModal('"+c.id+"')\" >Record Payment</button> <button class=\"btn btn-secondary btn-sm\" onclick=\"showCreateOrderModal(null,'"+c.id+"')\">+ Order</button>"
       :(cancelledInvs.length>0
         ?"<span style=\"font-size:11px;color:var(--text3);font-style:italic\">No active invoices</span>"
         :"—");
@@ -7349,7 +7362,7 @@ function renderVendorDashboard(){
     return p.status!=='paid'&&new Date(p.dueDate)<new Date();
   });
   var partialOrders=state.purchaseOrders.filter(function(p){return p.status==='partial';});
-  var recentPOs=[].concat(state.purchaseOrders).sort(function(a,b){return b.id-a.id;}).slice(0,5);
+  var recentPOs=sortByCreatedDesc(state.purchaseOrders).slice(0,5);
 
   // Per-vendor summary for chart bars
   var vendorRows=state.vendors.map(function(v){
@@ -8183,7 +8196,7 @@ function renderExpenditure(){
     '<div class="card"><div class="card-header"><div class="card-title">Recent Expense Entries — '+monthName(selMonth)+'</div>'+
     '<button class="btn btn-secondary btn-sm" onclick="navigate(\'expenses\')">View All</button></div>'+
     '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Amount</th><th style="font-size:11px;white-space:nowrap">Created / Updated</th><th>Action</th></tr></thead><tbody>'+
-    (sortDesc(monthEntries,'date').slice(0,8).map(function(e){
+    (sortByCreatedDesc(monthEntries).slice(0,8).map(function(e){
       var cats={electricity:'&#9889; Electricity',rent:'&#127968; Rent',loan:'&#127974; Loan/EMI',others:'&#128196; Others'};
       return '<tr><td>'+e.date+'</td><td>'+( cats[e.category]||e.category)+'</td><td style="color:var(--text2)">'+e.description+'</td><td class="fw600 fc-red">'+fmt(e.amount)+'</td>'+
       '<td style="font-size:11px;color:var(--text3);">'+fmtTS(e.createdAt)+(e.updatedAt?'<br><span style="font-size:10px">upd: </span>'+fmtTS(e.updatedAt):'')+' </td>'+
