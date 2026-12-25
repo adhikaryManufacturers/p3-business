@@ -126,6 +126,7 @@ async function apiCall(endpoint, method, body){
     });
     var newId = String(maxId + 1);
     var docData = Object.assign({}, body, {id: newId});
+    if(!docData.createdAt) docData.createdAt = new Date().toISOString();
     await collRef.doc(newId).set(docData);
     return docData;
 
@@ -807,6 +808,15 @@ function sortByCreatedDesc(arr){
     return _natCmp(b.id,a.id);
   });
 }
+function lifoAll(){
+  // Sort every data collection in place, newest first (LIFO). Notes excluded: the notes page addresses them by index.
+  ['staff','customers','products','rawMaterials','invoices','payrollRecords','vendors','purchaseOrders','prospects','customerOrders','expenseEntries','advances'].forEach(function(k){
+    var a=state[k]; if(!Array.isArray(a)||a.length<2) return;
+    var sorted=sortByCreatedDesc(a);
+    a.length=0; sorted.forEach(function(x){a.push(x);});
+  });
+}
+window.lifoAll=lifoAll;
 function sortDesc(arr,field){
   if(!field||field==='id') return sortByCreatedDesc(arr);
   return (arr||[]).slice().sort(function(a,b){
@@ -1831,6 +1841,7 @@ function closeModalOutside(e){if(e.target===document.getElementById('modalOverla
 
 // ===================== RENDER =====================
 function renderPage(){
+  try{lifoAll();}catch(e){console.warn('lifoAll',e);}
   var c=document.getElementById('pageContent');
   var p=state.currentPage;
   if(p==='dashboard') c.innerHTML=renderDashboard();
@@ -2889,7 +2900,7 @@ function prodSearchFilter(val){
   });
   var tbody = document.getElementById('prod-tbody');
   if(!tbody) return;
-  tbody.innerHTML = [].concat(filtered).sort(function(a,b){return (a.name||'').localeCompare(b.name||'');}).map(function(p){
+  tbody.innerHTML = sortByCreatedDesc(filtered).map(function(p){
     return prodRowHTML(p);
   }).join('')||'<tr><td colspan="8" style="text-align:center;color:var(--text3);padding:32px;font-style:italic">'+(val?'No products matching "'+val+'"':'No products found')+'</td></tr>';
 }
@@ -9311,6 +9322,7 @@ async function loadFromStorage(){
   state.expenseEntries = await safeGet('/api/expenses');
   state.notes          = await safeGet('/api/notes');
   state.advances       = await safeGet('/api/advances');
+  try{lifoAll();}catch(e){}
   console.log('Data loaded — staff:'+state.staff.length+' customers:'+state.customers.length+' products:'+state.products.length);
 }
 
