@@ -6113,7 +6113,7 @@ window.printOrderPDF=function(orderId){
     var p2=getProduct(it.productId);
     var amt=getOrderTotal({items:[it]});
     var pkts=it.billingPkts>0?it.billingPkts:(function(){var m={};try{if(p2&&p2.stockMeta)m=JSON.parse(p2.stockMeta);}catch(e){}var pp=parseFloat(m.pcsPerPkt)||parseFloat(m.count)||1;return (parseFloat(it.qty)||0)/pp;})();
-    return '<tr style="'+(idx%2?'background:#f9f9f6':'')+'"><td style="padding:8px 10px;border-bottom:1px solid #eee">'+(idx+1)+'</td>'+
+    return '<tr style="'+(idx%2?'background:#f5f8fc':'')+'"><td style="padding:8px 10px;border-bottom:1px solid #eee">'+(idx+1)+'</td>'+
       '<td style="padding:8px 10px;border-bottom:1px solid #eee">'+((p2&&p2.name)||it.desc||'Item')+'</td>'+
       '<td style="padding:8px 10px;border-bottom:1px solid #eee">'+(it.qtyCount?it.qtyCount+' '+(it.qtyUnit||'Pkt'):(it.qty||'—'))+'</td>'+
       '<td style="padding:8px 10px;border-bottom:1px solid #eee;text-align:right">'+(Math.round(pkts*100)/100)+'</td>'+
@@ -6127,33 +6127,34 @@ window.printOrderPDF=function(orderId){
   '*{box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#111;background:#fff}'+
   '@page{size:A4;margin:15mm 12mm}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.no-print{display:none!important}}'+
   '.page{max-width:790px;margin:0 auto;padding:20px}'+
-  '.header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;border-bottom:3px solid #27500A;padding-bottom:14px}'+
-  '.logo-wrap{display:flex;align-items:center;gap:12px}.logo-img{width:54px;height:54px;border-radius:50%;object-fit:cover}'+
-  '.co-name{font-size:20px;font-weight:700;color:#27500A;font-family:Georgia,serif}.co-sub{font-size:11px;color:#666;margin-top:3px}'+
-  '.meta{text-align:right;font-size:13px;line-height:1.6}.num{font-size:22px;font-weight:700;color:#27500A;margin-bottom:4px}'+
+  '.band{background:#1D3557;color:#fff;padding:18px 22px;border-radius:10px 10px 0 0;display:flex;justify-content:space-between;align-items:center}'+
+  '.logo-wrap{display:flex;align-items:center;gap:12px}.logo-img{width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid #fff}'+
+  '.co-name{font-size:18px;font-weight:700;color:#fff}.co-sub{font-size:10.5px;color:#cdd9ea;margin-top:3px}'+
+  '.ttl{text-align:right}.ttl .big{font-size:26px;font-weight:800;letter-spacing:3px}.ttl .small{font-size:10px;letter-spacing:1px;color:#ffd6c9;margin-top:2px}'+
+  '.strip{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid #cdd9ea;border-top:4px solid #E76F51;border-radius:0 0 10px 10px;margin-bottom:18px}'+
+  '.strip div{padding:10px 14px;border-right:1px solid #e1e8f3;font-size:11px;color:#666}.strip div:last-child{border-right:none}.strip b{display:block;font-size:14px;color:#1D3557;margin-top:3px}'+
   '.parties{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px}'+
-  '.party{background:#f4f4ef;padding:12px;border-radius:6px;border-left:4px solid #27500A}'+
-  '.lbl{font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#27500A;font-weight:700;margin-bottom:5px}'+
+  '.party{background:#f1f5fb;padding:12px;border-radius:6px;border-left:4px solid #E76F51}'+
+  '.lbl{font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#1D3557;font-weight:700;margin-bottom:5px}'+
   '.pn{font-weight:700;font-size:14px;margin-bottom:3px}.ps{font-size:11px;color:#555;line-height:1.5}'+
-  'table{width:100%;border-collapse:collapse}thead tr{background:#27500A}thead th{color:#fff;padding:9px 10px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px}'+
+  'table{width:100%;border-collapse:collapse}thead tr{background:#1D3557}thead th{color:#fff;border-bottom:3px solid #E76F51;padding:9px 10px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px}'+
   '.words{font-size:11px;color:#666;font-style:italic;text-align:center;padding:12px;border:1px dashed #ccc;border-radius:4px;margin:14px 0}'+
   '.sigs{display:flex;justify-content:space-between;margin-top:28px;padding-top:14px;border-top:1px solid #ddd}.sig-box{text-align:center;width:160px}'+
   '.sig-line{border-bottom:1px solid #333;margin-bottom:6px;height:36px}.sig-lbl{font-size:11px;color:#888}'+
   '.foot{text-align:center;font-size:10px;color:#aaa;font-style:italic;margin-top:14px}'+
-  '.no-print{position:fixed;bottom:20px;right:20px;background:#27500A;color:#fff;border:none;padding:12px 22px;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.2);z-index:9999}'+
+  '.no-print{position:fixed;bottom:20px;right:20px;background:#1D3557;color:#fff;border:none;padding:12px 22px;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.2);z-index:9999}'+
   '</style></head><body><button class="no-print" onclick="window.print()">&#128196; Save as PDF (Ctrl+P)</button><div class="page">'+
-  '<div class="header"><div class="logo-wrap"><img class="logo-img" src="'+logoSrc+'" alt="Logo"><div><div class="co-name">Pranita Paper Plates</div><div class="co-sub">A unit of Adhikary Manufacturer\'s and Suppliers</div></div></div>'+
-  '<div class="meta"><div class="num">Order ORD#'+o.id+'</div><div>Order Date: <strong>'+(o.date||chDateFmt(o.createdAt))+'</strong></div>'+
-  (o.deliveryDate?'<div>Expected Delivery: <strong>'+o.deliveryDate+'</strong></div>':'')+
-  '<div style="margin-top:4px;background:#e8f5e3;color:#27500A;font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;border:1px solid #97C459;display:inline-block">'+statusLbl+'</div></div></div>'+
+  '<div class="band"><div class="logo-wrap"><img class="logo-img" src="'+logoSrc+'" alt="Logo"><div><div class="co-name">Pranita Paper Plates</div><div class="co-sub">A unit of Adhikary Manufacturer\'s and Suppliers</div></div></div>'+
+  '<div class="ttl"><div class="big">SALES ORDER</div><div class="small">ORDER SLIP &middot; NOT A TAX INVOICE</div></div></div>'+
+  '<div class="strip"><div>Order No.<b>ORD#'+o.id+'</b></div><div>Order Date<b>'+(o.date||chDateFmt(o.createdAt))+'</b></div><div>Expected Delivery<b>'+(o.deliveryDate||'—')+'</b></div><div>Status<b>'+statusLbl+'</b></div></div>'+
   '<div class="parties"><div class="party"><div class="lbl">From (Supplier)</div><div class="pn">Pranita Paper Plates</div><div class="ps">A unit of Adhikary Manufacturer\'s and Suppliers</div></div>'+
   '<div class="party"><div class="lbl">'+partyLbl+'</div><div class="pn">'+(party.name||'—')+'</div><div class="ps">'+fmtAddr(party.address||'')+(party.phone?'<br>Ph: '+party.phone:'')+'</div></div></div>'+
   '<table><thead><tr><th style="width:32px">Sr.</th><th>Description</th><th style="width:90px">Qty</th><th style="width:80px;text-align:right">Total Pkts</th><th style="width:90px;text-align:right">Rate / Pkt</th><th style="width:100px;text-align:right">Amount</th></tr></thead><tbody>'+rows+'</tbody>'+
-  '<tfoot><tr style="background:#27500A;color:#fff;font-weight:700"><td colspan="5" style="padding:10px;text-align:right">Estimated Total (before GST):</td><td style="padding:10px;text-align:right">'+fmt(total)+'</td></tr></tfoot></table>'+
+  '<tfoot><tr style="background:#1D3557;color:#fff;font-weight:700"><td colspan="5" style="padding:10px;text-align:right">Order Value (before GST):</td><td style="padding:10px;text-align:right">'+fmt(total)+'</td></tr></tfoot></table>'+
   (o.notes?'<div style="margin-top:12px;font-size:12px"><strong>Notes:</strong> '+String(o.notes).replace(/</g,'&lt;')+'</div>':'')+
   '<div class="words">'+numToWords(total)+'</div>'+
   '<div class="sigs"><div class="sig-box"><div class="sig-line"></div><div class="sig-lbl">Customer\'s Signature</div></div><div class="sig-box"><div class="sig-line"></div><div class="sig-lbl">Authorised Signatory</div></div></div>'+
-  '<div class="foot">This is a computer generated order confirmation. Final amount (incl. GST/charges) will be as per invoice.</div></div></body></html>';
+  '<div style="margin-top:14px;border:1px solid #cdd9ea;border-left:4px solid #E76F51;border-radius:6px;padding:10px 14px;font-size:11px;color:#444;line-height:1.6"><b>Terms:</b> Delivery as per the expected date above. Rates are per packet and exclude GST. A tax invoice will be issued separately; the final amount will be as per that invoice.</div><div class="foot">This is a computer generated order slip.</div></div></body></html>';
   var blob=new Blob([html],{type:'text/html;charset=utf-8'});
   var url=URL.createObjectURL(blob);
   var win=window.open(url,'_blank');
@@ -6162,7 +6163,6 @@ window.printOrderPDF=function(orderId){
     document.body.appendChild(a);a.click();document.body.removeChild(a);
     showToast('Order downloaded — open and press Ctrl+P to save as PDF','amber');
   }else{
-    win.onload=function(){win.print();};
     setTimeout(function(){URL.revokeObjectURL(url);},60000);
   }
 };
@@ -6225,7 +6225,8 @@ function renderCustomerOrders(){
       '<td>'+(o.invoiceId?'<span class="badge badge-green" style="cursor:pointer" onclick="showInvoicePreview(\''+ o.invoiceId +'\')">#'+o.invoiceId+'</span>':'—')+'</td>'+
       '<td><div class="gap-12">'+
         '<button class="btn btn-secondary btn-sm" onclick="showOrderDetailModal(\''+o.id+'\')">View</button>'+
-        '<button class="btn btn-sm" style="background:#fdecea;color:#c0392b;border:1px solid #f5c6c0" title="Download / Print Order PDF" onclick="printOrderPDF(\''+o.id+'\')">&#128196; PDF</button>'+
+        '<button class="btn btn-sm" style="background:#fdecea;color:#c0392b;border:1px solid #f5c6c0" title="View / Download Order PDF" onclick="printOrderPDF(\''+o.id+'\')">&#128196; Order PDF</button>'+
+        (o.status==='invoiced'&&o.invoiceId?'<button class="btn btn-sm" style="background:#e7f3e4;color:#27500A;border:1px solid #97C459" title="View / Download Invoice PDF" onclick="_buildAndPrintInvoicePDF(\''+o.invoiceId+'\',\'standard\')">&#129534; Invoice PDF</button>':'')+
         (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-primary btn-sm" onclick="showEditOrderModal(\''+o.id+'\')">Edit</button>':'')+
         (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-sm" style="background:var(--primary);color:#fff;padding:5px 10px;font-size:12px;border-radius:8px;border:none;cursor:pointer" onclick="generateInvoiceFromOrder(\''+ o.id +'\')">&#9998; Invoice</button>':'')+
         (o.status==='invoiced'?'<button class="btn btn-sm" disabled style="background:#e5e7eb;color:#6b7280;padding:5px 10px;font-size:12px;border-radius:8px;border:none;cursor:not-allowed" title="Invoice already generated">&#10003; Invoice Generated'+(o.invoiceId?' #'+o.invoiceId:'')+'</button>':'')+
@@ -6262,10 +6263,7 @@ function showCreateOrderModal(prospectId, custId){
     '<th>Product</th><th>HSN</th><th>Qty / Breakdown</th><th>Rate (₹)</th><th>Amount</th><th></th>'+
     '</tr></thead><tbody id="co-items-body">'+buildCoItemRows()+'</tbody></table></div>'+
     '<div style="background:var(--green-50);border-radius:8px;padding:10px 14px;font-size:13px;font-weight:600;color:var(--primary)" id="co-total-display">Est. Total: ₹0.00</div>'+
-    '<div id="co-invoice-opt" style="margin-top:12px;background:var(--blue-50);border-radius:8px;padding:10px 14px;'+(isCust?'':'display:none')+'">'+
-    '<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:#0C447C;font-weight:500">'+
-    '<input type="checkbox" id="co-auto-invoice" '+(isCust?'checked':'')+' style="width:16px;height:16px;cursor:pointer">'+
-    'Auto-generate invoice immediately after saving order</label></div>',
+    '<div style="margin-top:12px;font-size:12px;color:var(--text3)">After saving, you will see the order document (editable) with its PDF. The invoice is created only when you click Create Invoice.</div>',
     '<button class="btn btn-primary" onclick="saveNewOrder()">Save Order</button>'+
     '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
   if(custId){ setTimeout(function(){ var sel=document.getElementById('co-who');if(sel){sel.value='c_'+custId;onCoWhoChange();} },50); }
@@ -6454,6 +6452,7 @@ function updateOrderTotal(){updateCoTotal();}
 
 
 async function saveNewOrder(){
+  if(window._savingOrder) return; // block double-click creating two orders
   var who=(document.getElementById('co-who').value||'').trim();
   if(who==='__new_prospect__'){showAddProspectModal();return;}
   if(!who){alert('Please select a customer or prospect');return;}
@@ -6464,7 +6463,6 @@ async function saveNewOrder(){
   var date=document.getElementById('co-date').value;
   var delivery=document.getElementById('co-delivery').value;
   var notes=document.getElementById('co-notes').value;
-  var autoInvoice=(document.getElementById('co-auto-invoice')||{}).checked||false;
   var items=[];
   (window._coItems||[]).forEach(function(item){
     if(!item.productId||item.qty<=0) return;
@@ -6472,6 +6470,7 @@ async function saveNewOrder(){
   });
   if(!items.length){alert('Add at least one product item.');return;}
   var order={prospectId:prospectId,custId:custId,date:date,deliveryDate:delivery,items:items,notes:notes,status:'pending',invoiceId:null,createdAt:nowISO()};
+  window._savingOrder=true;
   try{
     var saved=await apiCall('/api/orders','POST',order);
     state.customerOrders.push(saved);
@@ -6480,34 +6479,11 @@ async function saveNewOrder(){
       if(pr&&pr.id){pr.crmStatus='order-given';await apiCall('/api/prospects/'+prospectId,'PUT',pr);}
     }
     closeModal();
-    if(custId&&autoInvoice){
-      generateInvoiceFromOrder(saved.id);
-    } else {
-      renderPage();
-      if(custId){
-        setTimeout(function(){
-          showModal('Order Saved — Generate Invoice?',
-            '<div style="text-align:center;padding:16px">'+
-            '<div style="font-size:36px;margin-bottom:10px">&#128203;</div>'+
-            '<div style="font-size:16px;font-weight:700;color:var(--primary);margin-bottom:6px">Order ORD#'+saved.id+' saved!</div>'+
-            '<div style="font-size:13px;color:var(--text3)">Would you like to generate an invoice for this order now?</div>'+
-            '</div>',
-            '<button class="btn btn-primary" onclick="closeModal();generateInvoiceFromOrder(\''+ saved.id +'\')">&#9998; Yes, Generate Invoice Now</button>'+
-            '<button class="btn btn-sm" style="background:#c0392b;color:#fff" onclick="printOrderPDF(\''+saved.id+'\')">&#128196; Order PDF</button>'+
-            '<button class="btn btn-ghost" onclick="closeModal()">No, Later</button>');
-        },100);
-      } else {
-        setTimeout(function(){
-          showModal('Order Saved',
-            '<div style="text-align:center;padding:16px"><div style="font-size:36px;margin-bottom:10px">&#128203;</div>'+
-            '<div style="font-size:16px;font-weight:700;color:var(--primary);margin-bottom:6px">Order ORD#'+saved.id+' saved!</div>'+
-            '<div style="font-size:13px;color:var(--text3)">You can download the order PDF now or later from the Orders list.</div></div>',
-            '<button class="btn btn-sm" style="background:#c0392b;color:#fff" onclick="printOrderPDF(\''+saved.id+'\')">&#128196; Download Order PDF</button>'+
-            '<button class="btn btn-ghost" onclick="closeModal()">Close</button>');
-        },100);
-      }
-    }
+    renderPage();
+    window._coJustCreated=true;
+    setTimeout(function(){showOrderDetailModal(saved.id);},100);
   }catch(e){alert('Failed to save order: '+e.message);}
+  finally{window._savingOrder=false;}
 }
 function showEditOrderModal(orderId){
   var o=getCustOrder(orderId);
@@ -6560,7 +6536,7 @@ function showEditOrderModal(orderId){
     '</tr></thead><tbody id="co-items-body">'+buildCoItemRows()+'</tbody></table></div>'+
     '<div style="background:var(--green-50);border-radius:8px;padding:10px 14px;font-size:13px;font-weight:600;color:var(--primary)" id="co-total-display">Est. Total: ₹0.00</div>',
     '<button class="btn btn-primary" onclick="saveEditOrder(\''+orderId+'\')">Update</button>'+
-    '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
+    '<button class="btn btn-ghost" onclick="window._coFromDoc=false;closeModal()">Cancel</button>');
   // Set correct who value
   setTimeout(function(){
     var sel=document.getElementById('co-who');
@@ -6574,6 +6550,11 @@ function showEditOrderModal(orderId){
 window.showEditOrderModal=showEditOrderModal;
 
 async function saveEditOrder(orderId){
+  if(window._updatingOrder) return;
+  window._updatingOrder=true;
+  try{ await _saveEditOrderInner(orderId); } finally{ window._updatingOrder=false; }
+}
+async function _saveEditOrderInner(orderId){
   var o=getCustOrder(String(orderId));
   if(!o||!o.id){alert('Order not found.');return;}
   var who=(document.getElementById('co-who').value||'').trim();
@@ -6604,17 +6585,24 @@ async function saveEditOrder(orderId){
     o.updatedAt=nowISO();
     await apiCall('/api/orders/'+String(orderId),'PUT',o);
     closeModal();renderPage();
+    if(window._coFromDoc){window._coFromDoc=false;setTimeout(function(){showOrderDetailModal(orderId);},100);}
   }catch(e){alert('Failed to update order: '+e.message);}
 }
 window.saveEditOrder=saveEditOrder;
 
 function showOrderDetailModal(orderId){
   var o=getCustOrder(orderId);
+  var _justNew=!!window._coJustCreated;window._coJustCreated=false;
   var name='—';
   if(o.custId){name=getCustomer(o.custId).name||'—';}
   else if(o.prospectId){name=getProspect(o.prospectId).name||'—';}
   var total=getOrderTotal(o);
-  showModal('Order ORD#'+orderId+' — '+name,
+  var _stepper='<div style="display:flex;gap:8px;margin-bottom:14px;font-size:12px;font-weight:600">'+
+    '<div style="flex:1;padding:8px 10px;border-radius:8px;background:var(--green-50);color:var(--primary)">&#10003; 1. Order saved</div>'+
+    '<div style="flex:1;padding:8px 10px;border-radius:8px;background:'+(o.status==='invoiced'?'var(--green-50)':'var(--blue-50)')+';color:'+(o.status==='invoiced'?'var(--primary)':'#0C447C')+'">'+(o.status==='invoiced'?'&#10003; ':'')+'2. Review / edit order &amp; PDF</div>'+
+    '<div style="flex:1;padding:8px 10px;border-radius:8px;background:'+(o.status==='invoiced'?'var(--green-50)':'var(--gray-50)')+';color:'+(o.status==='invoiced'?'var(--primary)':'var(--text3)')+'">'+(o.status==='invoiced'?'&#10003; ':'')+'3. Create invoice</div></div>';
+  showModal((_justNew?'Order Saved — ':'Order ')+'ORD#'+orderId+' — '+name,
+    _stepper+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">'+
     '<div style="background:var(--gray-50);border-radius:8px;padding:12px">'+
     '<div style="font-size:10px;color:var(--primary);font-weight:700;text-transform:uppercase;margin-bottom:4px">Customer</div>'+
@@ -6642,8 +6630,11 @@ function showOrderDetailModal(orderId){
     +'</tbody><tfoot><tr><td colspan="5" style="text-align:right;padding:8px 12px;font-weight:700;background:#27500A;color:#fff">Est. Total:</td><td style="padding:8px 12px;font-weight:700;background:#27500A;color:#fff">'+fmt(total)+'</td></tr></tfoot></table>'+
     (o.notes?'<div style="margin-top:10px;font-size:12px;color:var(--text3)">Notes: '+o.notes+'</div>':'')+
     (o.invoiceId?'<div style="margin-top:10px;background:var(--green-50);border-radius:8px;padding:10px;font-size:13px;color:var(--primary);font-weight:600">&#10003; Invoiced — Invoice #'+o.invoiceId+'</div>':''),
-    (o.status!=='invoiced'?'<button class="btn btn-primary" onclick="closeModal();generateInvoiceFromOrder(\''+ orderId +'\')">&#9998; Generate Invoice</button>':'<button class="btn btn-secondary" onclick="closeModal();setTimeout(function(){showInvoicePreview(\''+ o.invoiceId +'\');},50)">View Invoice #'+o.invoiceId+'</button>')+
-    (o.status!=='invoiced'?'<button class="btn btn-ghost" onclick="closeModal();showEditOrderModal(\''+orderId+'\')">Edit</button>':'')+
+    (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-ghost" onclick="closeModal();window._coFromDoc=true;showEditOrderModal(\''+orderId+'\')">&#9998; Edit Order</button>':'')+
+    '<button class="btn btn-sm" style="background:#1D3557;color:#fff" onclick="printOrderPDF(\''+orderId+'\')">&#128196; Order PDF</button>'+
+    (o.status!=='invoiced'&&o.status!=='cancelled'&&o.custId?'<button class="btn btn-primary" onclick="closeModal();generateInvoiceFromOrder(\''+orderId+'\')">&#10004; Create Invoice</button>':'')+
+    (o.status!=='invoiced'&&o.status!=='cancelled'&&!o.custId?'<span style="font-size:12px;color:var(--text3);align-self:center">Convert the prospect to a customer to create an invoice.</span>':'')+
+    (o.status==='invoiced'&&o.invoiceId?'<button class="btn btn-secondary" onclick="closeModal();setTimeout(function(){showInvoicePreview(\''+o.invoiceId+'\');},50)">&#128065; View Invoice</button>':'')+
     '<button class="btn btn-ghost" onclick="closeModal()">Close</button>');
 }
 async function deleteOrder(id){
@@ -6784,7 +6775,7 @@ async function _doGenerateInvoiceFromOrder(orderId, mode){
   // Show success popup with invoice details + options
   var cust2=getCustomer(o.custId);
   var c2=calcInvoice(newInv);var _grand=getInvoiceGrand(newInv);
-  showModal('✓ Invoice Auto-Generated!',
+  showModal('✓ Invoice Created!',
     '<div style="text-align:center;padding:10px 0 16px">'+
     '<div style="font-size:40px;margin-bottom:8px">🎉</div>'+
     '<div style="font-size:17px;font-weight:700;color:var(--primary);margin-bottom:4px">Invoice #'+newInvId+' Created</div>'+
