@@ -824,6 +824,15 @@ function lifoAll(){
   });
 }
 window.lifoAll=lifoAll;
+// Invoice stage: Invoiced (not delivered) -> Delivered (unpaid / partial) -> Paid
+function getInvoiceStage(inv){
+  if(inv.status==='cancelled') return {label:'Cancelled',cls:'cx'};
+  var paid=parseFloat(inv.paid)||0;
+  if(inv.status==='paid') return {label:'Paid',cls:'badge-green'};
+  if(inv.delivered) return paid>0?{label:'Delivered (Partial)',cls:'badge-amber'}:{label:'Delivered (Unpaid)',cls:'badge-red'};
+  return paid>0?{label:'Invoiced (Partial paid, not delivered)',cls:'badge-amber'}:{label:'Invoiced (Not delivered)',cls:'badge-blue'};
+}
+window.getInvoiceStage=getInvoiceStage;
 function sortDesc(arr,field){
   if(!field||field==='id') return sortByCreatedDesc(arr);
   return (arr||[]).slice().sort(function(a,b){
@@ -1982,7 +1991,7 @@ function renderDashboard(){
   var activeStaff=state.staff.filter(function(s){return s.active;}).length;
   var pendingOrders=state.invoices.filter(function(i){return !i.delivered;}).length;
   var lowStock=state.products.filter(function(p){return p.stock<100;}).length;
-  var recentInv=sortByCreatedDesc(state.invoices).slice(0,5);
+  var recentInv=sortByCreatedDesc(state.invoices); // all invoices, newest first; the table paginates 5 rows per page
   return '<div class="section-title">Good morning 🌿</div><div class="section-sub">P3 Business Suite — Overview</div>'+
   '<div class="metrics">'+
   '<div class="metric green" style="cursor:pointer" onclick="navigate(\'invoices\')"><div class="metric-label">Total Revenue</div><div class="metric-value">'+fmt(totalRevenue)+'</div><div class="metric-sub">Collected from invoices</div><div class="metric-sub" style="color:var(--primary);font-size:10px;margin-top:3px">Tap to view invoices &#8594;</div></div>'+
@@ -2000,8 +2009,7 @@ function renderDashboard(){
     var isCx=inv.status==='cancelled';
     return '<tr style="cursor:pointer;'+(isCx?'opacity:0.7;background:#fff5f5':'')+'" onclick="showInvoicePreview(\''+inv.id+'\')" title="Click to view invoice #'+inv.id+'"><td><strong>#'+inv.id+'</strong></td><td>'+(cust.name||'Unknown')+'</td>'+
       '<td>'+(isCx?'<s style="color:var(--text3)">'+fmt(_grand)+'</s>':fmt(_grand))+'</td>'+
-      '<td><span class="badge '+(isCx?'" style="background:#e24b4a;color:#fff':inv.status==='paid'?'badge-green':inv.paid>0?'badge-amber':'badge-red')+'">'+
-      (isCx?'Cancelled':inv.status==='paid'?'Paid':inv.paid>0?'Partial':'Unpaid')+'</span></td></tr>';
+      '<td>'+(function(){var st=getInvoiceStage(inv);return '<span class="badge '+(st.cls==='cx'?'" style="background:#e24b4a;color:#fff':st.cls)+'">'+st.label+'</span>';})()+'</td></tr>';
   }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No records found</td></tr>')
   +'</tbody></table></div></div>'+
   '<div class="card"><div class="card-header"><div class="card-title">Recent Orders</div><div class="gap-12"><button class="btn btn-primary btn-sm" onclick="showCreateOrderModal(null,null)">+ Create Order</button><button class="btn btn-secondary btn-sm" onclick="navigate(\'customer-orders\')">View All</button></div></div>'+
