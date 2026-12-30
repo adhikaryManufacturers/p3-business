@@ -815,7 +815,21 @@ function sortByCreatedDesc(arr){
     return _natCmp(b.id,a.id);
   });
 }
+// An order that already has an invoice is locked: mark it 'invoiced' everywhere (Edit/Cancel/Create Invoice hide).
+function syncOrderInvoiceStatus(){
+  var invs=state.invoices||[];
+  (state.customerOrders||[]).forEach(function(o){
+    if(!o||o.status==='cancelled'||o.status==='invoiced') return;
+    var inv=null;
+    if(o.invoiceId!=null&&o.invoiceId!==''){inv=invs.find(function(i){return String(i.id)===String(o.invoiceId)&&i.status!=='cancelled';});}
+    if(!inv){inv=invs.find(function(i){return i.fromOrderId!=null&&String(i.fromOrderId)===String(o.id)&&i.status!=='cancelled';});}
+    if(!inv) return;
+    o.status='invoiced';o.invoiceId=inv.id;
+    if(!o._syncSaved){o._syncSaved=true;var copy=Object.assign({},o);delete copy._syncSaved;apiCall('/api/orders/'+String(o.id),'PUT',copy).catch(function(){});}
+  });
+}
 function lifoAll(){
+  try{syncOrderInvoiceStatus();}catch(e){console.warn('syncOrderInvoiceStatus',e);}
   // Sort every data collection in place, newest first (LIFO). Notes excluded: the notes page addresses them by index.
   ['staff','customers','products','rawMaterials','invoices','payrollRecords','vendors','purchaseOrders','prospects','customerOrders','expenseEntries','advances'].forEach(function(k){
     var a=state[k]; if(!Array.isArray(a)||a.length<2) return;
@@ -833,6 +847,66 @@ function getInvoiceStage(inv){
   return paid>0?{label:'Invoiced (Partial paid, not delivered)',cls:'badge-amber'}:{label:'Invoiced (Not delivered)',cls:'badge-blue'};
 }
 window.getInvoiceStage=getInvoiceStage;
+// Stock is deducted once, when the invoice is created (flag: inv.stockDeducted).
+async function applyInvoiceStock(inv){
+  if(!inv||inv.stockDeducted||inv.status==='cancelled') return;
+  if(!(inv.items&&inv.items.length)) return;
+  await deductInvoiceStock(inv.items);
+  inv.stockDeducted=true;inv.updatedAt=nowISO();
+  try{await apiCall('/api/invoices/'+String(inv.id),'PUT',inv);}catch(e){console.error('stock flag save failed',e.message);}
+}
+window.applyInvoiceStock=applyInvoiceStock;
+// Loose packets left after whole Bora/Cartoon units, e.g. 650 pkt at 250 pkt/Bora -> 2 Bora + 150 Pkt
+function stockLoosePkt(m){
+  var per=parseFloat(m.pktPerUnit)||0; if(!per) return 0;
+  var loose=(parseFloat(m.totalPkt)||0)-(parseFloat(m.count)||0)*per;
+  return loose>0?Math.round(loose*100)/100:0;
+}
+// ---- Mobile PDF: build a real PDF file and share/download it (a blob: link only works in the tab that made it)
+function isMobileDevice(){return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent||'')||(navigator.maxTouchPoints>1&&window.innerWidth<900);}
+function _loadHtml2Pdf(){
+  return new Promise(function(res,rej){
+    if(window.html2pdf) return res();
+    var sc=document.createElement('script');
+    sc.src='https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    sc.onload=function(){res();};sc.onerror=function(){rej(new Error('Could not load PDF library (check internet)'));};
+    document.head.appendChild(sc);
+  });
+}
+async function pdfFileFromHtml(html,filename){
+  showToast('Preparing PDF…','amber');
+  await _loadHtml2Pdf();
+  var fr=document.createElement('iframe');
+  fr.style.cssText='position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;visibility:hidden';
+  document.body.appendChild(fr);
+  try{
+    await new Promise(function(res){fr.onload=res;fr.srcdoc=html;});
+    var d=fr.contentDocument;
+    Array.prototype.forEach.call(d.querySelectorAll('.no-print'),function(n){n.remove();});
+    await new Promise(function(r){setTimeout(r,400);});
+    var blob=await window.html2pdf().set({margin:[8,6,8,6],filename:filename,image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,useCORS:true,windowWidth:794},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy']}}).from(d.body).outputPdf('blob');
+    return new File([blob],filename,{type:'application/pdf'});
+  }finally{fr.remove();}
+}
+async function mobileSharePdf(html,filename,title){
+  try{
+    var file=await pdfFileFromHtml(html,filename);
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      try{await navigator.share({files:[file],title:title||filename});return;}catch(e){if(e.name==='AbortError')return;}
+    }
+    var a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=filename;
+    document.body.appendChild(a);a.click();document.body.removeChild(a);
+    setTimeout(function(){URL.revokeObjectURL(a.href);},60000);
+    showToast('PDF downloaded — find it in your Downloads and share the file','amber');
+  }catch(e){
+    console.warn('mobile pdf failed',e);
+    var b=new Blob([html],{type:'text/html;charset=utf-8'});
+    var a2=document.createElement('a');a2.href=URL.createObjectURL(b);a2.download=filename.replace(/\.pdf$/,'')+'.html';
+    document.body.appendChild(a2);a2.click();document.body.removeChild(a2);
+    showToast('Could not make PDF ('+e.message+'). Downloaded as HTML instead.','red');
+  }
+}
+window.mobileSharePdf=mobileSharePdf;
 function sortDesc(arr,field){
   if(!field||field==='id') return sortByCreatedDesc(arr);
   return (arr||[]).slice().sort(function(a,b){
@@ -2076,9 +2150,9 @@ function renderDashboardStock(){
             if(p.stockMeta){try{
               var m=JSON.parse(p.stockMeta);
               if(m.unitType==='Cartoon'||m.unitType==='Bora'){
-                return '<span style="font-weight:600;font-size:12px;color:#e65100">'+m.count+' '+m.unitType+'</span>'+
+                return '<span style="font-weight:600;font-size:12px;color:#e65100">'+m.count+' '+m.unitType+(stockLoosePkt(m)>0?' + '+stockLoosePkt(m)+' Pkt':'')+'</span>'+
                   ' <span style="color:var(--text3);font-size:11px">|</span> '+
-                  '<span style="font-weight:600;font-size:12px;color:#1565c0">'+m.totalPkt+' Pkt</span>'+
+                  '<span style="font-weight:600;font-size:12px;color:#1565c0">'+m.totalPkt+' Pkt total</span>'+
                   ' <span style="color:var(--text3);font-size:11px">|</span> '+
                   '<span style="font-weight:600;font-size:12px;color:'+(p.stock<100?'#e24b4a':p.stock<300?'#ba7517':'#3b6d11')+'">'+p.stock+' Pcs</span>';
               }else if(m.unitType==='Pkt'){
@@ -2780,9 +2854,9 @@ function prodStockHTML(p){
   if(p.stockMeta){try{
     var m=JSON.parse(p.stockMeta);
     if(m.unitType==='Cartoon'||m.unitType==='Bora'){
-      return '<span style="color:#e65100;font-weight:700">'+m.count+' '+m.unitType+'</span>'+
+      return '<span style="color:#e65100;font-weight:700">'+m.count+' '+m.unitType+(stockLoosePkt(m)>0?' + '+stockLoosePkt(m)+' Pkt':'')+'</span>'+
              '<span style="color:var(--text3);margin:0 3px">|</span>'+
-             '<span style="color:#1565c0;font-weight:700">'+m.totalPkt+' Pkt</span>'+
+             '<span style="color:#1565c0;font-weight:700">'+m.totalPkt+' Pkt total</span>'+
              '<span style="color:var(--text3);margin:0 3px">|</span>'+
              '<span style="font-weight:700;color:'+(p.stock<100?'#e24b4a':p.stock<300?'#ba7517':'#3b6d11')+'">'+p.stock+' Pcs</span>';
     }else if(m.unitType==='Pkt'){
@@ -3983,6 +4057,7 @@ async function generateInvoice(){
     var saved=await apiCall('/api/invoices','POST',inv);
     state.invoices.push(saved);
     var newInvId=saved.id;
+    await applyInvoiceStock(saved); // inventory goes down when the invoice is created
 
     state.invoiceItems=[];
     if(state._fromOrderId){
@@ -4384,6 +4459,7 @@ function _buildAndPrintInvoicePDF(invId, mode){
   '<div class="footer-note">This is a computer generated invoice</div>'+
   '</div></body></html>';
 
+  if(isMobileDevice()){mobileSharePdf(html,(cust.name||'Customer').replace(/[^a-zA-Z0-9]/g,'_')+'_Invoice_'+invId+'.pdf','Invoice #'+invId+' — '+(cust.name||''));return;}
   var blob=new Blob([html],{type:'text/html;charset=utf-8'});
   var url=URL.createObjectURL(blob);
   var win=window.open(url,'_blank');
@@ -4534,6 +4610,7 @@ async function deleteInvoice(invId){
         apiCall('/api/invoices/'+i.id,'PUT',i).catch(function(){});
       }
     });
+    if(inv.stockDeducted&&inv.status!=='cancelled'){await restoreInvoiceStock(inv.items||[]);}
     await apiCall('/api/invoices/'+invId,'DELETE');
     state.invoices=await safeGet('/api/invoices');
     renderPage();
@@ -4564,18 +4641,19 @@ async function cancelInvoice(invId){
   if(!inv){alert('Invoice not found');return;}
   if(inv.status==='cancelled'){alert('Already cancelled');return;}
   var wasDelivered=inv.delivered;
-  var confirmMsg='Cancel Invoice #'+invId+'?\n\nThis will:\n• Mark invoice as Cancelled'+(wasDelivered?'\n• Restore stock back to inventory':'')+'\n• Cannot be undone';
+  var needRestore=!!(inv.stockDeducted||wasDelivered);
+  var confirmMsg='Cancel Invoice #'+invId+'?\n\nThis will:\n• Mark invoice as Cancelled'+(needRestore?'\n• Restore stock back to inventory':'')+'\n• Cannot be undone';
   if(!confirm(confirmMsg)) return;
   inv.status='cancelled';
   try{
     inv.updatedAt=nowISO();
+    inv.stockDeducted=false;
     await apiCall('/api/invoices/'+invId,'PUT',inv);
-    // Only restore stock if invoice was delivered (stock was deducted on delivery)
-    if(wasDelivered) await restoreInvoiceStock(inv.items||[]);
+    if(needRestore) await restoreInvoiceStock(inv.items||[]);
     state.invoices=await safeGet('/api/invoices');
     state.products=await safeGet('/api/products');
     renderPage();
-    showToast('Invoice #'+invId+' cancelled'+(wasDelivered?' and stock restored.':'.'),'amber');
+    showToast('Invoice #'+invId+' cancelled'+(needRestore?' and stock restored.':'.'),'amber');
   }catch(e){alert('Failed to cancel: '+e.message);}
 }
 window.cancelInvoice=cancelInvoice;
@@ -5375,9 +5453,9 @@ async function confirmDelivery(invId){
   try{
     inv.updatedAt=nowISO();
     await apiCall('/api/invoices/'+invId,'PUT',inv);
-    // ── Deduct stock on delivery ──
-    if(inv.items&&inv.items.length){
-      await deductInvoiceStock(inv.items);
+    // Stock is deducted at invoicing; only older invoices that were never deducted are handled here
+    if(!inv.stockDeducted&&inv.items&&inv.items.length){
+      await applyInvoiceStock(inv);
     }
     // ── Update customer status based on deliveries ──
     var delivCust=state.customers.find(function(c){return String(c.id)===String(inv.custId);});
@@ -6098,16 +6176,30 @@ async function deleteProspect(id){
     }catch(e){alert('Failed to delete prospect: '+e.message);}
   }
 }
-function convertToCustomer(prospectId, silent){
+async function convertToCustomer(prospectId, silent){
+  // Turns a prospect into a saved customer, moves all of its orders to that customer, and removes the prospect.
   var p=getProspect(prospectId);
-  if(!p||!p.id) return;
-  var newId=state.customers.length?Math.max.apply(null,state.customers.map(function(c){return c.id;}))+1:1;
-  state.customers.push({id:newId,name:p.name,phone:p.phone,address:p.address,baleBalance:0,status:'confirmed'});
-  // Move their orders to new customer id
-  state.customerOrders.forEach(function(o){if(o.prospectId===prospectId){o.custId=newId;o.prospectId=null;}});
-  // Remove from prospects
-  state.prospects=state.prospects.filter(function(pr){return pr.id!==prospectId;});
-  if(!silent) renderPage();
+  if(!p||!p.id) return null;
+  var pid=String(p.id);
+  try{
+    var cust={name:p.name,phone:p.phone||'',address:p.address||'',baleBalance:0,status:'confirmed',fromProspectId:pid,createdAt:nowISO()};
+    var saved=await apiCall('/api/customers','POST',cust);
+    state.customers.push(saved);
+    // Move every order of this prospect to the new customer (IDs compared as text) and save them
+    var moved=(state.customerOrders||[]).filter(function(o){return o.prospectId!=null&&String(o.prospectId)===pid;});
+    for(var i=0;i<moved.length;i++){
+      moved[i].custId=saved.id;moved[i].prospectId=null;moved[i].updatedAt=nowISO();
+      await apiCall('/api/orders/'+String(moved[i].id),'PUT',moved[i]);
+    }
+    // Remove the prospect from the database and from memory
+    try{await apiCall('/api/prospects/'+pid,'DELETE');}catch(e){console.warn('prospect delete failed',e.message);}
+    state.prospects=state.prospects.filter(function(pr){return String(pr.id)!==pid;});
+    if(!silent) renderPage();
+    return saved;
+  }catch(e){
+    alert('Could not convert prospect to customer: '+e.message);
+    return null;
+  }
 }
 
 // ===================== CUSTOMER ORDERS PAGE =====================
@@ -6163,6 +6255,7 @@ window.printOrderPDF=function(orderId){
   '<div class="words">'+numToWords(total)+'</div>'+
   '<div class="sigs"><div class="sig-box"><div class="sig-line"></div><div class="sig-lbl">Customer\'s Signature</div></div><div class="sig-box"><div class="sig-line"></div><div class="sig-lbl">Authorised Signatory</div></div></div>'+
   '<div style="margin-top:14px;border:1px solid #cdd9ea;border-left:4px solid #E76F51;border-radius:6px;padding:10px 14px;font-size:11px;color:#444;line-height:1.6"><b>Terms:</b> Delivery as per the expected date above. Rates are per packet and exclude GST. A tax invoice will be issued separately; the final amount will be as per that invoice.</div><div class="foot">This is a computer generated order slip.</div></div></body></html>';
+  if(isMobileDevice()){mobileSharePdf(html,(party.name||'Order').replace(/[^a-zA-Z0-9]/g,'_')+'_Order_'+o.id+'.pdf','Order ORD#'+o.id+' — '+(party.name||''));return;}
   var blob=new Blob([html],{type:'text/html;charset=utf-8'});
   var url=URL.createObjectURL(blob);
   var win=window.open(url,'_blank');
@@ -6496,6 +6589,8 @@ async function saveNewOrder(){
 function showEditOrderModal(orderId){
   var o=getCustOrder(orderId);
   if(!o||!o.id){alert('Order not found.');return;}
+  try{syncOrderInvoiceStatus();}catch(e){}
+  if(o.status==='invoiced'||o.status==='cancelled'){alert('This order '+(o.status==='invoiced'?'already has an invoice (#'+(o.invoiceId||'')+') and can no longer be edited.':'is cancelled and cannot be edited.'));return;}
   // Load order items into _coItems system (same as create order)
   window._coItems=(o.items||[]).map(function(item){
     var product=getProduct(item.productId);
@@ -6668,12 +6763,13 @@ async function deleteBrokenOrders(){
   else{alert('Successfully deleted '+broken.length+' broken record(s).');}
   renderPage();
 }
-function generateInvoiceFromOrder(orderId){
+async function generateInvoiceFromOrder(orderId){
   var o=getCustOrder(orderId);
   if(!o||!o.id){alert('Order not found.');return;}
   if(o.status==='invoiced'&&o.invoiceId){alert('Invoice #'+o.invoiceId+' is already generated for this order.');return;}
   if(!o.custId&&o.prospectId){
-    convertToCustomer(o.prospectId,true);
+    var _conv=await convertToCustomer(o.prospectId,true);
+    if(!_conv) return;
     o=getCustOrder(orderId);
     if(!o.custId){alert('Could not assign customer. Please try again.');return;}
   }
@@ -6718,7 +6814,8 @@ async function _doGenerateInvoiceFromOrder(orderId, mode){
 
   // If prospect — auto-convert silently (no confirm needed)
   if(!o.custId&&o.prospectId){
-    convertToCustomer(o.prospectId,true); // silent=true
+    var _conv2=await convertToCustomer(o.prospectId,true); // silent=true
+    if(!_conv2) return;
     o=getCustOrder(orderId);
     if(!o.custId){alert('Could not assign customer. Please try again.');return;}
   }
@@ -6765,6 +6862,7 @@ async function _doGenerateInvoiceFromOrder(orderId, mode){
     newInv=savedInv;
     newInvId=savedInv.id;
     state.invoices.push(savedInv);
+    await applyInvoiceStock(savedInv); // inventory goes down when the invoice is created
   }catch(e){alert('Failed to create invoice: '+e.message);return;}
 
   // Mark order as invoiced (and save it)
