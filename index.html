@@ -873,24 +873,28 @@ function _loadHtml2Pdf(){
     document.head.appendChild(sc);
   });
 }
-async function pdfFileFromHtml(html,filename){
+async function pdfFileFromHtml(html,filename,opts){
+  opts=opts||{};
   showToast('Preparing PDF…','amber');
   await _loadHtml2Pdf();
   var fr=document.createElement('iframe');
-  fr.style.cssText='position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;visibility:hidden';
+  var _wPx=opts.widthMm?Math.round(opts.widthMm*3.7795):794;
+  fr.style.cssText='position:fixed;left:-10000px;top:0;width:'+_wPx+'px;height:1123px;border:0;visibility:hidden';
   document.body.appendChild(fr);
   try{
     await new Promise(function(res){fr.onload=res;fr.srcdoc=html;});
     var d=fr.contentDocument;
     Array.prototype.forEach.call(d.querySelectorAll('.no-print'),function(n){n.remove();});
     await new Promise(function(r){setTimeout(r,400);});
-    var blob=await window.html2pdf().set({margin:[8,6,8,6],filename:filename,image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,useCORS:true,windowWidth:794},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy']}}).from(d.body).outputPdf('blob');
+    var _cfg={margin:[8,6,8,6],filename:filename,image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,useCORS:true,windowWidth:_wPx},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy']}};
+    if(opts.widthMm){var _hMm=Math.ceil(d.body.scrollHeight*0.2646)+6;_cfg.margin=[0,0,0,0];_cfg.html2canvas.scale=3;_cfg.jsPDF={unit:'mm',format:[opts.widthMm,_hMm],orientation:'portrait'};_cfg.pagebreak={mode:['avoid-all']};}
+    var blob=await window.html2pdf().set(_cfg).from(d.body).outputPdf('blob');
     return new File([blob],filename,{type:'application/pdf'});
   }finally{fr.remove();}
 }
-async function mobileSharePdf(html,filename,title){
+async function mobileSharePdf(html,filename,title,opts){
   try{
-    var file=await pdfFileFromHtml(html,filename);
+    var file=await pdfFileFromHtml(html,filename,opts);
     if(navigator.canShare&&navigator.canShare({files:[file]})){
       try{await navigator.share({files:[file],title:title||filename});return;}catch(e){if(e.name==='AbortError')return;}
     }
@@ -907,6 +911,73 @@ async function mobileSharePdf(html,filename,title){
   }
 }
 window.mobileSharePdf=mobileSharePdf;
+// ===================== SMALL BILL (receipt size, 58mm / 80mm) =====================
+function showReceiptModal(kind,id){
+  showModal('🧾 Small Bill — '+(kind==='order'?'Order Slip':'Invoice'),
+    '<p style="font-size:13px;color:var(--text2);margin-bottom:12px">Compact receipt layout for small printers or a phone screenshot. No A4 page needed.</p>'+
+    '<div class="form-group"><label>Paper width</label><select id="rc-width"><option value="80" selected>80 mm (standard receipt roll)</option><option value="58">58 mm (small receipt roll)</option></select></div>',
+    '<button class="btn btn-primary" onclick="var w=document.getElementById(\'rc-width\').value;closeModal();printReceipt(\''+kind+'\',\''+id+'\',parseInt(w))">Open Small Bill</button><button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
+}
+window.showReceiptModal=showReceiptModal;
+function printReceipt(kind,id,widthMm){
+  widthMm=widthMm||80;
+  var esc=function(t){return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');};
+  var line=function(l,r,bold){return '<div class="row'+(bold?' b':'')+'"><span>'+l+'</span><span>'+r+'</span></div>';};
+  var hr='<div class="hr"></div>';
+  var title='',name='',phone='',head='',body='',tot='',fname='';
+  if(kind==='order'){
+    var o=getCustOrder(id); if(!o||!o.id){alert('Order not found.');return;}
+    var party=o.custId?getCustomer(o.custId):getProspect(o.prospectId);
+    title='SALES ORDER';name=party.name||'';phone=party.phone||'';
+    head=line('Order No.','ORD#'+o.id)+line('Date',esc(o.date||chDateFmt(o.createdAt)))+(o.deliveryDate?line('Delivery',esc(o.deliveryDate)):'');
+    body=(o.items||[]).map(function(it){
+      var p2=getProduct(it.productId);var amt=getOrderTotal({items:[it]});
+      return '<div class="it">'+esc((p2&&p2.name)||it.desc||'Item')+'</div>'+line((it.qtyCount?it.qtyCount+' '+(it.qtyUnit||'Pkt'):(it.qty||''))+' x '+fmt(it.rate),fmt(amt));
+    }).join('');
+    tot=line('ORDER VALUE',fmt(getOrderTotal(o)),true)+'<div class="c sm">Not a tax invoice. GST extra as applicable.</div>';
+    fname='Order_'+o.id;
+  }else{
+    var inv=decodeInvoice(state.invoices.find(function(i){return String(i.id)===String(id);}));
+    if(!inv){alert('Invoice not found');return;}
+    var cust=getCustomer(inv.custId);var tx=getInvoiceTax(inv);
+    title='INVOICE';name=cust.name||'';phone=cust.phone||'';
+    head=line('Bill No.','#'+inv.id)+line('Date',esc(inv.date||''))+(inv.deliveryDate?line('Delivery',esc(inv.deliveryDate)):'');
+    body=(inv.items||[]).filter(function(it){return it.productId||it.desc;}).map(function(it){
+      var p2=getProduct(it.productId);var rb=resolveItemBilling(it);
+      return '<div class="it">'+esc(it.desc||p2.name||'Item')+'</div>'+line(rb.qty+' '+esc(rb.label)+' x '+fmt(rb.rate),fmt(rb.amt));
+    }).join('');
+    var sub=(inv.items||[]).reduce(function(a,it){return a+resolveItemBilling(it).amt;},0);
+    tot=line('Sub Total',fmt(sub))+
+      (tx.disc>0?line('Discount','-'+fmt(tx.disc)):'')+
+      (tx.gstOn?line('CGST ('+(tx.gstRate/2)+'%)','+'+fmt(tx.gst/2))+line('SGST ('+(tx.gstRate/2)+'%)','+'+fmt(tx.gst/2)):'')+
+      ((inv.prevOutstanding||0)>0?line('Previous Due',fmt(inv.prevOutstanding)):'')+
+      ((inv.customAmt||0)>0?line(esc(inv.customAmtLabel||'Other'),fmt(inv.customAmt)):'')+
+      ((inv.advanceAmt||0)>0?line('Advance','-'+fmt(inv.advanceAmt)):'')+
+      hr+line('GRAND TOTAL',fmt(getInvoiceGrand(inv)),true)+
+      line('Paid',fmt(inv.paid||0))+line('Balance Due',fmt(getInvoiceDue(inv)),true);
+    fname='Invoice_'+inv.id;
+  }
+  var fs=widthMm<=58?10:11;
+  var html='<!DOCTYPE html><html><head><meta charset="UTF-8"><title>'+esc(title)+'</title><style>'+
+   '@page{size:'+widthMm+'mm auto;margin:2mm}*{box-sizing:border-box;margin:0;padding:0}'+
+   'body{width:'+widthMm+'mm;font-family:"Courier New",monospace;font-size:'+fs+'px;color:#000;background:#fff;padding:3mm}'+
+   '.c{text-align:center}.sm{font-size:'+(fs-2)+'px;margin-top:4px}.co{font-weight:700;font-size:'+(fs+3)+'px;text-align:center}'+
+   '.row{display:flex;justify-content:space-between;gap:6px;margin:2px 0}.row.b{font-weight:700;font-size:'+(fs+1)+'px}'+
+   '.hr{border-top:1px dashed #000;margin:6px 0}.it{margin-top:5px;font-weight:700;word-break:break-word}'+
+   '.no-print{position:fixed;bottom:10px;right:10px;background:#000;color:#fff;border:none;padding:10px 16px;border-radius:6px;font-size:13px;cursor:pointer}@media print{.no-print{display:none!important}}'+
+   '</style></head><body><button class="no-print" onclick="window.print()">Print</button>'+
+   '<div class="co">PRANITA PAPER PLATES</div><div class="c sm">Adhikary Manufacturer\'s and Suppliers</div>'+hr+
+   '<div class="c" style="font-weight:700">'+title+'</div>'+hr+head+hr+
+   '<div style="font-weight:700">'+esc(name)+'</div>'+(phone?'<div>Ph: '+esc(phone)+'</div>':'')+hr+
+   body+hr+tot+hr+'<div class="c sm">Thank you! Visit again.</div></body></html>';
+  var fn=(name||'Bill').replace(/[^a-zA-Z0-9]/g,'_')+'_'+fname+'_'+widthMm+'mm';
+  if(isMobileDevice()){mobileSharePdf(html,fn+'.pdf',title+' '+fname,{widthMm:widthMm});return;}
+  var blob=new Blob([html],{type:'text/html;charset=utf-8'});var url=URL.createObjectURL(blob);
+  var win=window.open(url,'_blank');
+  if(!win){var a=document.createElement('a');a.href=url;a.download=fn+'.html';document.body.appendChild(a);a.click();document.body.removeChild(a);showToast('Small bill downloaded — open it and press Ctrl+P','amber');}
+  else{setTimeout(function(){URL.revokeObjectURL(url);},60000);}
+}
+window.printReceipt=printReceipt;
 function sortDesc(arr,field){
   if(!field||field==='id') return sortByCreatedDesc(arr);
   return (arr||[]).slice().sort(function(a,b){
@@ -4141,6 +4212,7 @@ function showInvoiceSaveModal(invId){
     '<div style="font-size:11px;color:var(--text3)">Open &amp; print</div></div></div>',
     '<button class="btn btn-secondary" onclick="closeModal();setTimeout(function(){showInvoicePreview(\''+invId+'\');},50)">&#128065; Preview</button>'+
     '<button class="btn btn-primary" style="background:#c0392b" onclick="_buildAndPrintInvoicePDF(\''+invId+'\',\'standard\')">&#128196; PDF</button>'+
+    '<button class="btn btn-ghost" onclick="showReceiptModal(\'invoice\',\''+invId+'\')">&#129534; Small Bill</button>'+
     '<button class="btn btn-download" onclick="downloadInvoice(\''+invId+'\')">&#11015; HTML</button>'+
     '<button class="btn btn-ghost" onclick="closeModal()">Close</button>');
 }
@@ -4237,6 +4309,7 @@ function showInvoicePreview(invId){
     buildInvoiceHTML(invId,false,'standard'),
     (due>0?'<button class="btn btn-primary" onclick="closeModal();showRecordPaymentModal(\''+invId+'\')">Record Payment</button>':'')+
     '<button class="btn btn-primary" style="background:#c0392b" onclick="_buildAndPrintInvoicePDF(\''+invId+'\',\'standard\')">&#128196; PDF</button>'+
+    '<button class="btn btn-ghost" onclick="showReceiptModal(\'invoice\',\''+invId+'\')">&#129534; Small Bill</button>'+
     '<button class="btn btn-download" onclick="downloadInvoice(\''+invId+'\')">&#11015; HTML</button>'+
     '<button class="btn btn-ghost" onclick="closeModal()">Close</button>');
 }
@@ -4561,6 +4634,7 @@ function renderInvoices(){
             '<button class="btn btn-sm" style="background:var(--gray-600);color:#fff" onclick="toggleInvActionMenu(\''+inv.id+'\',event)">Actions &#9660;</button>'+
             '<div id="inv-menu-'+inv.id+'" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid var(--border);border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,0.12);z-index:200;min-width:130px;overflow:hidden">'+
               '<button class="inv-menu-btn" onclick="_buildAndPrintInvoicePDF(\''+inv.id+'\',\'standard\');closeInvActionMenus()">&#128196; PDF</button>'+
+              '<button class="inv-menu-btn" onclick="showReceiptModal(\'invoice\',\''+inv.id+'\');closeInvActionMenus()">&#129534; Small Bill</button>'+
               '<button class="inv-menu-btn" onclick="downloadInvoice(\''+inv.id+'\');closeInvActionMenus()">&#11015; HTML</button>'+
               '<button class="inv-menu-btn" onclick="shareInvoiceWhatsApp(\''+inv.id+'\');closeInvActionMenus()">&#128362; Share</button>'+
             '</div>'+
@@ -4594,29 +4668,63 @@ async function deleteInvoice(invId){
     (inv.prevFromInvoice?'\n\nThe previous invoice #'+inv.prevFromInvoice+' will become active again.':'');
   if(!confirm(confirmMsg)) return;
   try{
-    // If this invoice was carry-forwarded FROM a previous one, re-activate that one
-    if(inv.prevFromInvoice){
-      var prevInv=state.invoices.find(function(i){return String(i.id)===String(inv.prevFromInvoice);});
-      if(prevInv){
-        delete prevInv.cfInvoiceId;
-        if(prevInv.status==='partial') prevInv.status='unpaid';
-        await apiCall('/api/invoices/'+prevInv.id,'PUT',prevInv);
-      }
-    }
-    // If another invoice points to this one as carry-forward source, unlink it
-    state.invoices.forEach(function(i){
-      if(String(i.prevFromInvoice)===String(invId)){
-        delete i.prevFromInvoice;
-        apiCall('/api/invoices/'+i.id,'PUT',i).catch(function(){});
-      }
-    });
-    if(inv.stockDeducted&&inv.status!=='cancelled'){await restoreInvoiceStock(inv.items||[]);}
-    await apiCall('/api/invoices/'+invId,'DELETE');
-    state.invoices=await safeGet('/api/invoices');
+    await _deleteInvoiceCore(inv);
     renderPage();
     showToast('Invoice #'+invId+' deleted.','amber');
   }catch(e){alert('Failed to delete: '+e.message);}
 }
+async function _deleteInvoiceCore(inv){
+  var invId=inv.id;
+  // If this invoice was carry-forwarded FROM a previous one, re-activate that one
+  if(inv.prevFromInvoice){
+    var prevInv=state.invoices.find(function(i){return String(i.id)===String(inv.prevFromInvoice);});
+    if(prevInv){
+      delete prevInv.cfInvoiceId;
+      if(prevInv.status==='partial') prevInv.status='unpaid';
+      await apiCall('/api/invoices/'+prevInv.id,'PUT',prevInv);
+    }
+  }
+  // If another invoice points to this one as carry-forward source, unlink it
+  state.invoices.forEach(function(i){
+    if(String(i.prevFromInvoice)===String(invId)){
+      delete i.prevFromInvoice;
+      apiCall('/api/invoices/'+i.id,'PUT',i).catch(function(){});
+    }
+  });
+  // Put stock back (stock is deducted at invoicing; older delivered invoices were deducted at delivery)
+  if((inv.stockDeducted||inv.delivered)&&inv.status!=='cancelled'){await restoreInvoiceStock(inv.items||[]);}
+  await apiCall('/api/invoices/'+invId,'DELETE');
+  state.invoices=await safeGet('/api/invoices');
+  state.products=await safeGet('/api/products');
+}
+// Revert an order back to "pending": removes the invoice made from it and restores stock.
+async function revertOrderInvoice(orderId){
+  var o=getCustOrder(orderId);
+  if(!o||!o.id){alert('Order not found.');return;}
+  var inv=null;
+  if(o.invoiceId!=null&&o.invoiceId!=='') inv=state.invoices.find(function(i){return String(i.id)===String(o.invoiceId);});
+  if(!inv) inv=state.invoices.find(function(i){return i.fromOrderId!=null&&String(i.fromOrderId)===String(o.id)&&i.status!=='cancelled';});
+  if(inv){
+    if((parseFloat(inv.paid)||0)>0){alert('Invoice #'+inv.id+' already has a payment of '+fmt(inv.paid)+'. A paid invoice cannot be reverted.');return;}
+    var later=state.invoices.find(function(i){return String(i.prevFromInvoice)===String(inv.id)&&i.status!=='cancelled';});
+    if(later){alert('Invoice #'+later.id+' carries forward the balance of Invoice #'+inv.id+'. Revert or delete that invoice first.');return;}
+  }
+  var msg='Revert ORD#'+o.id+' to pending?\n\nThis will:\n• Delete '+(inv?'Invoice #'+inv.id+' (it disappears from All Invoices)':'the invoice link')+
+    '\n• Put the invoiced stock back in inventory'+(inv&&inv.delivered?'\n• Remove its delivery record':'')+'\n• Make the order editable again\n\nThis cannot be undone.';
+  if(!confirm(msg)) return;
+  try{
+    if(inv) await _deleteInvoiceCore(inv);
+    o.status='pending';o.invoiceId=null;o.updatedAt=nowISO();delete o._syncSaved;
+    await apiCall('/api/orders/'+String(o.id),'PUT',o);
+    if(o.custId){
+      var c=state.customers.find(function(x){return String(x.id)===String(o.custId);});
+      if(c){c.status=getCustStatus(c.id);apiCall('/api/customers/'+c.id,'PUT',c).catch(function(){});}
+    }
+    renderPage();
+    showToast('ORD#'+o.id+' reverted to pending'+(inv?' and Invoice #'+inv.id+' removed.':'.'),'amber');
+  }catch(e){alert('Failed to revert: '+e.message);}
+}
+window.revertOrderInvoice=revertOrderInvoice;
 window.deleteInvoice=deleteInvoice;
 
 async function deleteBrokenInvoices(){
@@ -6327,6 +6435,8 @@ function renderCustomerOrders(){
       '<td><div class="gap-12">'+
         '<button class="btn btn-secondary btn-sm" onclick="showOrderDetailModal(\''+o.id+'\')">View</button>'+
         '<button class="btn btn-sm" style="background:#fdecea;color:#c0392b;border:1px solid #f5c6c0" title="View / Download Order PDF" onclick="printOrderPDF(\''+o.id+'\')">&#128196; Order PDF</button>'+
+        '<button class="btn btn-sm btn-ghost" title="Small receipt-size bill" onclick="showReceiptModal(\'order\',\''+o.id+'\')">&#129534; Small Bill</button>'+
+        (o.status==='invoiced'?'<button class="btn btn-sm" style="background:#fff3e0;color:#b45309;border:1px solid #f59e0b" title="Undo invoicing: removes the invoice and returns the order to pending" onclick="revertOrderInvoice(\''+o.id+'\')">&#8617; Revert Invoice</button>':'')+
         (o.status==='invoiced'&&o.invoiceId?'<button class="btn btn-sm" style="background:#e7f3e4;color:#27500A;border:1px solid #97C459" title="View / Download Invoice PDF" onclick="_buildAndPrintInvoicePDF(\''+o.invoiceId+'\',\'standard\')">&#129534; Invoice PDF</button>':'')+
         (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-primary btn-sm" onclick="showEditOrderModal(\''+o.id+'\')">Edit</button>':'')+
         (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-sm" style="background:var(--primary);color:#fff;padding:5px 10px;font-size:12px;border-radius:8px;border:none;cursor:pointer" onclick="generateInvoiceFromOrder(\''+ o.id +'\')">&#9998; Invoice</button>':'')+
@@ -6735,6 +6845,8 @@ function showOrderDetailModal(orderId){
     (o.invoiceId?'<div style="margin-top:10px;background:var(--green-50);border-radius:8px;padding:10px;font-size:13px;color:var(--primary);font-weight:600">&#10003; Invoiced — Invoice #'+o.invoiceId+'</div>':''),
     (o.status!=='invoiced'&&o.status!=='cancelled'?'<button class="btn btn-ghost" onclick="closeModal();window._coFromDoc=true;showEditOrderModal(\''+orderId+'\')">&#9998; Edit Order</button>':'')+
     '<button class="btn btn-sm" style="background:#1D3557;color:#fff" onclick="printOrderPDF(\''+orderId+'\')">&#128196; Order PDF</button>'+
+    '<button class="btn btn-sm btn-ghost" onclick="showReceiptModal(\'order\',\''+orderId+'\')">&#129534; Small Bill</button>'+
+    (o.status==='invoiced'?'<button class="btn btn-sm" style="background:#fff3e0;color:#b45309;border:1px solid #f59e0b" onclick="closeModal();revertOrderInvoice(\''+orderId+'\')">&#8617; Revert Invoice</button>':'')+
     (o.status!=='invoiced'&&o.status!=='cancelled'&&o.custId?'<button class="btn btn-primary" onclick="closeModal();generateInvoiceFromOrder(\''+orderId+'\')">&#10004; Create Invoice</button>':'')+
     (o.status!=='invoiced'&&o.status!=='cancelled'&&!o.custId?'<span style="font-size:12px;color:var(--text3);align-self:center">Convert the prospect to a customer to create an invoice.</span>':'')+
     (o.status==='invoiced'&&o.invoiceId?'<button class="btn btn-secondary" onclick="closeModal();setTimeout(function(){showInvoicePreview(\''+o.invoiceId+'\');},50)">&#128065; View Invoice</button>':'')+
