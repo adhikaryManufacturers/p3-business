@@ -978,6 +978,59 @@ function printReceipt(kind,id,widthMm){
   else{setTimeout(function(){URL.revokeObjectURL(url);},60000);}
 }
 window.printReceipt=printReceipt;
+// ===================== OPENING BALANCE / FRESH START =====================
+function finStartDate(){return (state.finSettings&&state.finSettings.startDate)||'';}
+function getRevenueSince(start){
+  var sum=0;
+  (state.invoices||[]).forEach(function(inv){
+    var paid=parseFloat(inv.paid)||0; if(paid<=0) return;
+    if(!start||(inv.date||'')>=start){sum+=paid;}
+    else{(inv.payHistory||[]).forEach(function(h){if((h.date||'')>=start) sum+=parseFloat(h.amount)||0;});}
+  });
+  return sum;
+}
+function getDuesSince(start){
+  return (state.customers||[]).reduce(function(t,c){
+    var latest=getLatestActiveInvoice(c.id);
+    if(!latest) return t;
+    if(start&&(latest.date||'')<start) return t;
+    return t+getInvoiceDue(latest);
+  },0);
+}
+function getExpensesSince(start){
+  return (state.expenseEntries||[]).filter(function(e){return !start||(e.date||'')>=start;}).reduce(function(t,e){return t+(parseFloat(e.amount)||0);},0);
+}
+function showOpeningBalanceModal(){
+  var f=state.finSettings||{};
+  showModal('Opening Balance — Fresh Start',
+    '<p style="font-size:13px;color:var(--text2);margin-bottom:14px">From the start date, the Dashboard totals (Total Revenue, Outstanding Dues, Balance in Hand) count only new records. Older records are <strong>not deleted</strong> and stay on their own pages.</p>'+
+    '<div class="form-grid">'+
+    '<div class="form-group"><label>Start date<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="date" id="ob-date" value="'+(f.startDate||'2027-01-01')+'"></div>'+
+    '<div class="form-group"><label>Opening balance in hand (₹)</label><input type="number" id="ob-bal" min="0" step="0.01" value="'+(f.openingBalance!=null?f.openingBalance:'')+'" placeholder="Cash + bank on the start date"></div>'+
+    '<div class="form-group"><label>Opening dues from customers (₹)</label><input type="number" id="ob-dues" min="0" step="0.01" value="'+(f.openingDues!=null?f.openingDues:'')+'" placeholder="Money customers still owe you"></div>'+
+    '<div class="form-group full"><label>Note</label><input type="text" id="ob-note" value="'+String(f.note||'').replace(/"/g,'&quot;')+'" placeholder="Optional"></div>'+
+    '</div>',
+    '<button class="btn btn-primary" onclick="saveOpeningBalance()">Save</button>'+
+    (f.startDate?'<button class="btn btn-ghost" style="color:var(--red-400)" onclick="clearOpeningBalance()">Remove fresh start</button>':'')+
+    '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
+}
+window.showOpeningBalanceModal=showOpeningBalanceModal;
+async function saveOpeningBalance(){
+  var d=(document.getElementById('ob-date')||{}).value;
+  if(!d){alert('Please choose the start date.');return;}
+  var rec={startDate:d,openingBalance:parseFloat((document.getElementById('ob-bal')||{}).value)||0,openingDues:parseFloat((document.getElementById('ob-dues')||{}).value)||0,note:(document.getElementById('ob-note')||{}).value||'',updatedAt:nowISO()};
+  try{
+    state.finSettings=await apiCall('/api/finsettings/opening','PUT',rec);
+    closeModal();renderPage();showToast('Opening balance saved. Dashboard starts fresh from '+d+'.');
+  }catch(e){alert('Failed to save: '+e.message);}
+}
+window.saveOpeningBalance=saveOpeningBalance;
+async function clearOpeningBalance(){
+  if(!confirm('Remove the fresh start? Dashboard totals will count all records again.')) return;
+  try{await apiCall('/api/finsettings/opening','DELETE');state.finSettings=null;closeModal();renderPage();}
+  catch(e){alert('Failed: '+e.message);}
+}
+window.clearOpeningBalance=clearOpeningBalance;
 function sortDesc(arr,field){
   if(!field||field==='id') return sortByCreatedDesc(arr);
   return (arr||[]).slice().sort(function(a,b){
@@ -1898,6 +1951,7 @@ window.onhashchange = function(){
 };
 
 function navigate(page){
+  if(state._fromOrderId&&page!=='create-invoice'){state._fromOrderId=null;state._fromOrderCustId=null;state._fromOrderDelivery=null;state.invoiceItems=[];state._invCustId='';state._invBillMode='continue';}
   // Clear table search state when navigating to a new page
   if(window._tblSearchState) window._tblSearchState={};
   state.currentPage = page;
@@ -2102,7 +2156,7 @@ window.showOrderTimelineModal=function(orderId){
     ev.push({d:inv.date||inv.createdAt,ico:'&#129534;',t:(idx===0?'Invoice generated — #':'Balance carried forward — Invoice #')+inv.id,sub:'Invoice total '+fmt(getInvoiceGrand(inv))});
     if(inv.delivered) ev.push({d:inv.deliveredDate||inv.updatedAt,ico:'&#128666;',t:'Delivered (Invoice #'+inv.id+')',sub:''});
     var hist=inv.payHistory||[];
-    hist.forEach(function(h){ev.push({d:h.date,ico:'&#128176;',t:'Payment received — '+fmt(h.amount)+' (Invoice #'+inv.id+')',sub:(h.mode||'')+(h.note?' | '+h.note:'')});});
+    hist.forEach(function(h){ev.push({d:h.date,ico:'&#128176;',t:'Payment received — '+fmt(h.amount)+' (Invoice #'+inv.id+')',sub:(h.mode||'')+(h.note?' | '+h.note:'')+(h.desc?' | '+h.desc:'')});});
     if(!hist.length&&(parseFloat(inv.paid)||0)>0) ev.push({d:inv.updatedAt,ico:'&#128176;',t:'Payment received — '+fmt(inv.paid)+' (Invoice #'+inv.id+')',sub:'Exact payment date was not recorded'});
   });
   ev.sort(function(a,b){return String(a.d||'')<String(b.d||'')?-1:1;});
@@ -2131,16 +2185,21 @@ window.showOrderTimelineModal=function(orderId){
 
 function renderDashboard(){
   var totalVendorDue=state.vendors.reduce(function(s,v){return s+getVendorTotalDue(v.id);},0);
-  var totalRevenue=state.invoices.reduce(function(s,i){return s+(i.paid||0);},0);
-  var totalDue=state.customers.reduce(function(s,c){return s+getCustomerTotalDue(c.id);},0);
+  var _fs=state.finSettings||null;var _st=(_fs&&_fs.startDate)||'';
+  var totalRevenue=getRevenueSince(_st);
+  var totalDue=getDuesSince(_st)+(_st?(parseFloat(_fs.openingDues)||0):0);
+  var _openBal=_st?(parseFloat(_fs.openingBalance)||0):0;
+  var _balInHand=_openBal+totalRevenue-getExpensesSince(_st);
+  var _openCards='<div class="metric" style="cursor:pointer;border:1.5px dashed var(--primary)" onclick="showOpeningBalanceModal()"><div class="metric-label">Opening Balance</div><div class="metric-value">'+(_st?fmt(_openBal):'Not set')+'</div><div class="metric-sub">'+(_st?'As on '+chDateFmt(_st):'Set a fresh start date')+'</div><div class="metric-sub" style="color:var(--primary);font-weight:600">&#9998; Set / change</div></div>'+
+    (_st?'<div class="metric green"><div class="metric-label">Balance in Hand</div><div class="metric-value">'+fmt(_balInHand)+'</div><div class="metric-sub">Opening + collected &minus; expenses</div><div class="metric-sub" style="color:var(--text3)">since '+chDateFmt(_st)+'</div></div>':'');
   var activeStaff=state.staff.filter(function(s){return s.active;}).length;
   var pendingOrders=state.invoices.filter(function(i){return !i.delivered;}).length;
   var lowStock=state.products.filter(function(p){return p.stock<100;}).length;
   var recentInv=sortByCreatedDesc(state.invoices); // all invoices, newest first; the table paginates 5 rows per page
   return '<div class="section-title">Good morning 🌿</div><div class="section-sub">P3 Business Suite — Overview</div>'+
-  '<div class="metrics">'+
-  '<div class="metric green" style="cursor:pointer" onclick="navigate(\'invoices\')"><div class="metric-label">Total Revenue</div><div class="metric-value">'+fmt(totalRevenue)+'</div><div class="metric-sub">Collected from invoices</div><div class="metric-sub" style="color:var(--primary);font-size:10px;margin-top:3px">Tap to view invoices &#8594;</div></div>'+
-  '<div class="metric red" style="cursor:pointer" onclick="navigate(\'customer-dues\')"><div class="metric-label">Outstanding Dues</div><div class="metric-value">'+fmt(totalDue)+'</div><div class="metric-sub">From customers</div><div class="metric-sub" style="color:var(--red-400);font-size:10px;margin-top:3px">Tap to view dues &#8594;</div></div>'+
+  '<div class="metrics">'+_openCards+
+  '<div class="metric green" style="cursor:pointer" onclick="navigate(\'invoices\')"><div class="metric-label">Total Revenue</div><div class="metric-value">'+fmt(totalRevenue)+'</div><div class="metric-sub">'+(_st?'Collected since '+chDateFmt(_st):'Collected from invoices')+'</div><div class="metric-sub" style="color:var(--primary);font-size:10px;margin-top:3px">Tap to view invoices &#8594;</div></div>'+
+  '<div class="metric red" style="cursor:pointer" onclick="navigate(\'customer-dues\')"><div class="metric-label">Outstanding Dues</div><div class="metric-value">'+fmt(totalDue)+'</div><div class="metric-sub">'+(_st?'From invoices since '+chDateFmt(_st)+((parseFloat(_fs.openingDues)||0)>0?' + opening dues':''):'From customers')+'</div><div class="metric-sub" style="color:var(--red-400);font-size:10px;margin-top:3px">Tap to view dues &#8594;</div></div>'+
   '<div class="metric blue" style="cursor:pointer" onclick="navigate(\'staff-directory\')"><div class="metric-label">Active Staff</div><div class="metric-value">'+activeStaff+'</div><div class="metric-sub">Employees on roll</div><div class="metric-sub" style="color:#1a73e8;font-size:10px;margin-top:3px">Tap to view staff &#8594;</div></div>'+
   '<div class="metric amber" style="cursor:pointer" onclick="navigate(\'orders\')"><div class="metric-label">Pending Orders</div><div class="metric-value">'+pendingOrders+'</div><div class="metric-sub">Awaiting delivery</div><div class="metric-sub" style="color:var(--amber-400);font-size:10px;margin-top:3px">Tap to view orders &#8594;</div></div>'+
   '<div class="metric '+(lowStock>0?'red':'green')+'" style="cursor:pointer" onclick="state.dashStockTab=\'Low Stock\';state.dashStockPage=1;navigate(\'products\')"><div class="metric-label">Low Stock Items</div><div class="metric-value">'+lowStock+'</div><div class="metric-sub">Below 100 units</div><div class="metric-sub" style="color:'+(lowStock>0?'var(--red-400)':'var(--primary)')+';font-size:10px;margin-top:3px">Tap to view stock &#8594;</div></div>'+
@@ -3483,16 +3542,18 @@ async function deleteRM(id){
 
 // ===================== CREATE INVOICE =====================
 function renderCreateInvoice(){
+  if(!state._invBillMode) state._invBillMode='continue';
   if(!state.invoiceItems||!state.invoiceItems.length) state.invoiceItems=[{id:Date.now(),productId:'',desc:'',qty:1,qtyUnit:'Pkt',qtyCount:1,unit:'Pcs',rate:0}];
   if(!state._invCustId) state._invCustId='';
   var savedCustId=state._invCustId;
   return '<div class="section-title">Create Invoice</div><div class="section-sub">Generate a new sales invoice</div>'+
+  (state._fromOrderId?'<div style="background:var(--blue-50);border:1px solid #85B7EB;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#0C447C">&#128221; Creating invoice from <strong>ORD#'+state._fromOrderId+'</strong>. Items are filled from the order — set GST, discount, advance or extra charges below, then click <strong>Preview Invoice</strong>.</div>':'')+
   '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">'+
   '<div class="card"><div class="card-header"><div class="card-title">Invoice Details</div></div><div class="card-body">'+
   '<div class="form-grid">'+
   '<div class="form-group"><label>Invoice #</label><input type="text" value="'+state.nextInvoiceId+'" readonly style="background:var(--gray-50)"></div>'+
   '<div class="form-group"><label>Date<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="date" id="inv-date" value="'+today()+'"></div>'+
-  '<div class="form-group"><label>Delivery Date<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="date" id="inv-delivery" value="'+new Date(Date.now()+7*86400000).toISOString().split('T')[0]+'"></div>'+
+  '<div class="form-group"><label>Delivery Date<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="date" id="inv-delivery" value="'+(state._fromOrderDelivery||new Date(Date.now()+7*86400000).toISOString().split('T')[0])+'"></div>'+
   '<div class="form-group"><label>Discount % (current bill only)</label><input type="number" id="inv-discount" value="0" min="0" max="100" step="0.5" oninput="updateInvCalc()"></div>'+
   '</div>'+
   '<div style="margin-top:12px"><label style="font-size:12px;font-weight:600;color:var(--text2);display:block;margin-bottom:6px">GST (current bill only)</label>'+
@@ -3547,7 +3608,7 @@ function renderCreateInvoice(){
   '<tbody id="inv-items-body">'+(state.invoiceItems.map(renderInvItemRow).join('')||'<tr><td colspan="6" style="text-align:center;color:var(--text3);padding:24px;font-style:italic">No records found</td></tr>')+'</tbody></table></div></div>'+
   '<div style="display:flex;justify-content:flex-end;margin-bottom:16px">'+
   '<div class="card" style="width:340px"><div class="card-body" style="font-size:13px"><div id="inv-calc"></div></div></div></div>'+
-  '<div class="gap-12"><button class="btn btn-primary" onclick="generateInvoice()">Generate Invoice →</button><button class="btn btn-ghost" onclick="state.invoiceItems=[];state._invCustId=\'\';renderPage()">Reset</button></div>';
+  '<div class="gap-12"><button class="btn btn-primary" onclick="generateInvoice()">&#128065; Preview Invoice →</button><button class="btn btn-ghost" onclick="state.invoiceItems=[];state._invCustId=\'\';state._invBillMode=\'continue\';state._fromOrderId=null;state._fromOrderDelivery=null;renderPage()">Reset</button></div>';
 }
 
 function renderInvItemRow(item){
@@ -4025,13 +4086,19 @@ function onCustChange(){
     }
   }
   if(dueDiv){
-    var due=cust&&cust.balanceDue>0?cust.balanceDue:0;
+    var due=cust&&cust.id?getCustomerTotalDue(cust.id):0;
+    var _fm=state._invBillMode==='fresh';
     dueDiv.innerHTML=due>0?'<div style="background:var(--amber-50);border-radius:8px;padding:10px;font-size:13px">'+
-      '⚠️ <strong>Previous Outstanding: '+fmt(due)+'</strong><br>'+
-      '<span style="font-size:11px;color:var(--text3)">Will be added to this invoice</span></div>':'';
+      '⚠️ <strong>Previous Outstanding: '+fmt(due)+'</strong>'+
+      '<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">'+
+      '<label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="inv-bill-mode" value="continue" '+(_fm?'':'checked')+' onchange="setInvBillMode(\'continue\')" style="margin-top:3px"><span><strong>Continue with previous invoice</strong><br><span style="font-size:11px;color:var(--text3)">Adds the '+fmt(due)+' carry-forward to this bill</span></span></label>'+
+      '<label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="inv-bill-mode" value="fresh" '+(_fm?'checked':'')+' onchange="setInvBillMode(\'fresh\')" style="margin-top:3px"><span><strong>Fresh invoice</strong><br><span style="font-size:11px;color:var(--text3)">This bill only, without the previous balance</span></span></label>'+
+      '</div></div>':'';
   }
   updateInvCalc();
 }
+function setInvBillMode(m){state._invBillMode=(m==='fresh')?'fresh':'continue';updateInvCalc();}
+window.setInvBillMode=setInvBillMode;
 function toggleCustomAmt(){
   var toggle=document.getElementById('inv-custom-amt-toggle');
   var row=document.getElementById('inv-custom-amt-row');
@@ -4067,7 +4134,7 @@ function updateInvCalc(){
   var gst=gstEnabled?afterDisc*gstRate/100:0;
   var currentBill=afterDisc+gst;
   var custId=((document.getElementById('inv-cust')||{}).value)||'';
-  var prev=custId?getCustomerTotalDue(custId):0;
+  var prev=(custId&&state._invBillMode!=='fresh')?getCustomerTotalDue(custId):0;
   var grand=currentBill+prev+customAmt-advanceAmt;
   var calc=document.getElementById('inv-calc');
   if(calc) calc.innerHTML=
@@ -4082,16 +4149,36 @@ function updateInvCalc(){
     (advanceAmt>0?'<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);color:#3B6D11"><span>Advance Received</span><span class="fw600">— '+fmt(advanceAmt)+'</span></div>':'')+
     '<div style="display:flex;justify-content:space-between;padding:8px 0;font-size:16px;font-weight:700;color:var(--primary)"><span>Grand Total</span><span>'+fmt(grand)+'</span></div>';
 }
-async function generateInvoice(){
+function generateInvoice(){
+  var inv=collectInvoiceFromForm();
+  if(!inv) return;
+  window._pendingInv=inv;
+  // Build the preview from a temporary, unsaved copy
+  var tmpId=String(state.nextInvoiceId);
+  var tmp=Object.assign({},inv,{id:tmpId});
+  state.invoices.push(tmp);
+  var html='';
+  try{html=buildInvoiceHTML(tmpId,false,'standard');}
+  catch(e){console.error(e);}
+  finally{state.invoices=state.invoices.filter(function(i){return i!==tmp;});}
+  var cust=getCustomer(inv.custId);
+  showModal('Preview — Invoice #'+tmpId+' (not created yet)',
+    '<div style="background:var(--amber-50);border:1px solid #EF9F27;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:12px;color:var(--amber-400);font-weight:600">&#128065; This is a preview for '+(cust.name||'customer')+'. Nothing is saved until you click &ldquo;Confirm &amp; Create Invoice&rdquo;.</div>'+html,
+    '<button class="btn btn-primary" id="inv-confirm-btn" onclick="confirmCreateInvoice()">&#10003; Confirm &amp; Create Invoice</button>'+
+    '<button class="btn btn-ghost" onclick="closeModal()">&#9998; Back to Edit</button>');
+}
+window.generateInvoice=generateInvoice;
+
+function collectInvoiceFromForm(){
   var custId=((document.getElementById('inv-cust')||{}).value)||'';
   var date=(document.getElementById('inv-date')||{}).value;
   var deliveryDate=(document.getElementById('inv-delivery')||{}).value;
   var discount=parseFloat((document.getElementById('inv-discount')||{}).value)||0;
   var gstEnabled=(document.getElementById('inv-gst')||{}).checked||false;
   var gstRate=parseFloat((document.getElementById('inv-gst-rate')||{}).value)||12;
-  if(!custId){alert('Please select a customer');return;}
-  if(!state.invoiceItems.length){alert('Please add at least one item');return;}
-  var prev=getCustomerTotalDue(custId);
+  if(!custId){alert('Please select a customer');return null;}
+  if(!state.invoiceItems.length){alert('Please add at least one item');return null;}
+  var prev=(state._invBillMode==='fresh')?0:getCustomerTotalDue(custId);
   // Find most recent unpaid invoice for carry-forward label
   var prevInvoiceRef=null;
   if(prev>0){
@@ -4123,7 +4210,17 @@ async function generateInvoice(){
   if(customAmt>0||customAmtLabel||advanceAmt>0||gstEnabled||discount>0){
     enrichedItems.push({desc:'__meta__'+JSON.stringify({ca:customAmt,cl:customAmtLabel,aa:advanceAmt,gs:gstEnabled?1:0,gr:gstRate,d:discount}),productId:null,qty:0,rate:0,unit:'Pcs'});
   }
-  var inv={custId:custId,date:date,deliveryDate:deliveryDate,items:enrichedItems,discount:discount,gstEnabled:gstEnabled,gstRate:gstRate,paid:0,prevOutstanding:prev,prevFromInvoice:prevInvoiceRef,customAmt:customAmt,customAmtLabel:customAmtLabel,advanceAmt:advanceAmt,status:'unpaid',delivered:false,deliveredDate:null,createdAt:nowISO()};
+  var inv={custId:custId,date:date,deliveryDate:deliveryDate,items:enrichedItems,discount:discount,gstEnabled:gstEnabled,gstRate:gstRate,paid:0,prevOutstanding:prev,prevFromInvoice:prevInvoiceRef,customAmt:customAmt,customAmtLabel:customAmtLabel,advanceAmt:advanceAmt,status:'unpaid',fromOrderId:(state._fromOrderId||null),delivered:false,deliveredDate:null,createdAt:nowISO()};
+  return inv;
+}
+
+async function confirmCreateInvoice(){
+  var inv=window._pendingInv;
+  if(!inv) return;
+  if(window._creatingInvoice) return;
+  window._creatingInvoice=true;
+  var _cb=document.getElementById('inv-confirm-btn');if(_cb){_cb.disabled=true;_cb.textContent='Creating…';}
+  var custId=inv.custId;
   try{
     var saved=await apiCall('/api/invoices','POST',inv);
     state.invoices.push(saved);
@@ -4132,19 +4229,24 @@ async function generateInvoice(){
 
     state.invoiceItems=[];
     if(state._fromOrderId){
-      markOrderInvoiced(state._fromOrderId,newInvId);
+      var _srcOrd=state._fromOrderId;
       state._fromOrderId=null;state._fromOrderCustId=null;state._fromOrderDelivery=null;
+      await markOrderInvoiced(_srcOrd,newInvId);
     }
-    var cust=state.customers.find(function(c){return c.id===custId;});
+    var cust=state.customers.find(function(c){return String(c.id)===String(custId);});
     if(cust){
       cust.status=getCustStatus(cust.id);
       // Also persist updated status
       apiCall('/api/customers/'+cust.id,'PUT',cust).catch(function(){});
     }
+    window._pendingInv=null;state._invBillMode='continue';
+    closeModal();
     showInvoiceSaveModal(newInvId);
     renderPage();
-  }catch(e){alert('Failed to create invoice: '+e.message);}
+  }catch(e){alert('Failed to create invoice: '+e.message);if(_cb){_cb.disabled=false;_cb.textContent='\u2713 Confirm & Create Invoice';}}
+  finally{window._creatingInvoice=false;}
 }
+window.confirmCreateInvoice=confirmCreateInvoice;
 
 async function deductInvoiceStock(items){
   for(var i=0;i<items.length;i++){
@@ -5399,10 +5501,11 @@ function showRecordPaymentModal(invId){
     '<div style="font-size:13px;margin-top:4px">Grand Total: <strong>'+fmt(_grand)+'</strong> | Already Paid: <strong class="fc-green">'+fmt(inv.paid||0)+'</strong> | Balance Due: <strong class="fc-red">'+fmt(due)+'</strong></div>'+
     '</div>'+
     '<div class="form-grid">'+
-    '<div class="form-group"><label>Amount Being Paid Now (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="rp-amount" value="'+due+'" min="0" max="'+due+'" oninput="updatePaymentPreview(\''+invId+'\')"></div>'+
+    '<div class="form-group"><label>Amount Being Paid Now (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="rp-amount" value="'+due+'" min="0" oninput="updatePaymentPreview(\''+invId+'\')"></div>'+
     '<div class="form-group"><label>Payment Date</label><input type="date" id="rp-date" value="'+today()+'"></div>'+
     '<div class="form-group full"><label>Payment Mode</label><select id="rp-mode"><option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Cheque</option></select></div>'+
     '<div class="form-group full"><label>Reference / Note</label><input type="text" id="rp-note" placeholder="UPI ref, cheque no., etc."></div>'+
+    '<div class="form-group full"><label>Description <span id="rp-desc-req" style="color:var(--red-400);display:none">* required</span></label><textarea id="rp-desc" rows="2" placeholder="Reason if the amount is more / less than due, item returned, discount given, etc." style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-family:inherit;font-size:13px;box-sizing:border-box"></textarea><div style="font-size:11px;color:var(--text3);margin-top:3px">Required when the paid amount is more or less than the due amount, or if any item is returned.</div></div>'+
     '</div>'+
     '<div id="rp-preview" style="margin-top:14px"></div>',
     '<button class="btn btn-primary" onclick="savePaymentRecord(\''+invId+'\')">Record Payment</button>'+
@@ -5416,6 +5519,7 @@ function updatePaymentPreview(invId){
   var due=getInvoiceDue(inv);
   var amount=parseFloat((document.getElementById('rp-amount')||{}).value)||0;
   var remaining=due-amount;
+  var _rq=document.getElementById('rp-desc-req');if(_rq) _rq.style.display=(amount>0&&Math.abs(amount-due)>0.009)?'inline':'none';
   var el=document.getElementById('rp-preview');
   if(!el) return;
   if(amount<=0){el.innerHTML='';return;}
@@ -5445,9 +5549,11 @@ async function savePaymentRecord(invId){
   var amount=parseFloat(document.getElementById('rp-amount').value)||0;
   if(amount<=0){alert('Please enter a valid payment amount.');return;}
   var due=getInvoiceDue(inv);
+  var _desc=((document.getElementById('rp-desc')||{}).value||'').trim();
+  if(Math.abs(amount-due)>0.009&&!_desc){alert('Please enter a Description. It is required when the paid amount is more or less than the due amount (or an item is returned).');return;}
   var remaining=Math.max(0,due-amount);
   inv.paid=(inv.paid||0)+amount;
-  inv.payHistory=(inv.payHistory||[]).concat([{date:(document.getElementById('rp-date')||{}).value||today(),amount:amount,mode:(document.getElementById('rp-mode')||{}).value||'',note:(document.getElementById('rp-note')||{}).value||''}]);
+  inv.payHistory=(inv.payHistory||[]).concat([{date:(document.getElementById('rp-date')||{}).value||today(),amount:amount,mode:(document.getElementById('rp-mode')||{}).value||'',note:(document.getElementById('rp-note')||{}).value||'',desc:_desc}]);
   try{
     if(remaining<=0){
       inv.status='paid';
@@ -6892,8 +6998,8 @@ async function generateInvoiceFromOrder(orderId){
   if(prev>0){
     // Ask user whether to include the carry-forward or treat as a standalone invoice
     var sid=String(orderId);
-    var onclickCF="javascript:closeModal();_doGenerateInvoiceFromOrder('"+sid+"','standard')";
-    var onclickInd="javascript:closeModal();_doGenerateInvoiceFromOrder('"+sid+"','individual')";
+    var onclickCF="javascript:closeModal();_openInvoiceFormFromOrder('"+sid+"','continue')";
+    var onclickInd="javascript:closeModal();_openInvoiceFormFromOrder('"+sid+"','fresh')";
     var cust=getCustomer(o.custId);
     showModal(
       'Generate Invoice — Select Billing Mode',
@@ -6913,10 +7019,34 @@ async function generateInvoiceFromOrder(orderId){
       '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>'
     );
   } else {
-    _doGenerateInvoiceFromOrder(orderId,'standard');
+    _openInvoiceFormFromOrder(orderId,'continue');
   }
 }
 window.generateInvoiceFromOrder=generateInvoiceFromOrder;
+
+// Opens the Create Invoice page pre-filled from an order, so GST / discount / advance / extra charge can be set
+// and the invoice previewed before it is created.
+function _openInvoiceFormFromOrder(orderId, mode){
+  orderId=String(orderId);
+  var o=getCustOrder(orderId);
+  if(!o||!o.id){alert('Order not found.');return;}
+  if(o.status==='invoiced'&&o.invoiceId){alert('Invoice #'+o.invoiceId+' is already generated for this order.');return;}
+  if(!o.custId){alert('Please assign a customer to this order first.');return;}
+  var base=Date.now();
+  state.invoiceItems=(o.items||[]).map(function(it,idx){
+    var p=getProduct(it.productId);
+    var item={id:base+idx,productId:it.productId,desc:p.id?(p.name+(p.size?' - '+p.size:'')):(it.desc||''),qty:it.qty||1,unit:'Pkt',rate:parseFloat(it.rate)||0,
+      qtyUnit:it.qtyUnit||'Pkt',qtyCount:it.qtyCount||1,_typeFilter:p.type||''};
+    try{invRecalcQtyFull(item);}catch(e){}
+    return item;
+  });
+  if(!state.invoiceItems.length) state.invoiceItems=[{id:base,productId:'',desc:'',qty:1,qtyUnit:'Pkt',qtyCount:1,unit:'Pcs',rate:0}];
+  state._invCustId=o.custId;
+  state._fromOrderId=orderId;state._fromOrderCustId=o.custId;state._fromOrderDelivery=o.deliveryDate||'';
+  state._invBillMode=(mode==='fresh')?'fresh':'continue';
+  navigate('create-invoice');
+}
+window._openInvoiceFormFromOrder=_openInvoiceFormFromOrder;
 
 async function _doGenerateInvoiceFromOrder(orderId, mode){
   orderId=String(orderId);
@@ -7484,7 +7614,8 @@ function showCustomerPayModal(custId){
     '<div class="form-grid">'+
     '<div class="form-group"><label>Amount Being Paid (₹)<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="number" id="cp-amount" min="0" oninput="updateCPPreview(\''+custId+'\')" placeholder="Enter amount"></div>'+
     '<div class="form-group"><label>Date<span style="color:var(--red-400);margin-left:2px">*</span></label><input type="date" id="cp-date" value="'+today()+'"></div>'+
-    '</div>'+
+    '<div class="form-group full" style="margin-top:12px"><label>Payment Mode</label><select id="cp-mode"><option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Cheque</option></select></div>'+
+    '<div class="form-group full"><label>Description <span id="cp-desc-req" style="color:var(--red-400);display:none">* required</span></label><textarea id="cp-desc" rows="2" placeholder="Reason if the amount is more / less than due, item returned, discount given, etc." style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-family:inherit;font-size:13px;box-sizing:border-box"></textarea><div style="font-size:11px;color:var(--text3);margin-top:3px">Required when the paid amount is more or less than the due amount, or if any item is returned.</div></div>'+
     '<div id="cp-preview" style="margin-top:12px"></div>',
     '<button class="btn btn-primary" onclick="saveCustomerPay(\''+custId+'\')">Record Payment</button>'+
     '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
@@ -7506,6 +7637,7 @@ function updateCPPreview(custId){
   if(!el||!inv) return;
   var due=getInvoiceDue(inv);
   var remaining=due-amount;
+  var _cq=document.getElementById('cp-desc-req');if(_cq) _cq.style.display=(amount>0&&Math.abs(amount-due)>0.009)?'inline':'none';
   if(amount<=0){el.innerHTML='';return;}
   if(remaining<=0){
     el.innerHTML='<div style="background:var(--green-50);border-radius:8px;padding:10px;border:1px solid #97C459">'+
@@ -7527,13 +7659,15 @@ async function saveCustomerPay(custId){
   var _cpDate=(document.getElementById('cp-date')||{}).value||today();
   var _cpMode=(document.getElementById('cp-mode')||{}).value||'';
   var _cpNote=(document.getElementById('cp-note')||{}).value||'';
-  closeModal();
+  var _cpDesc=((document.getElementById('cp-desc')||{}).value||'').trim();
   var inv=state.invoices.find(function(i){return String(i.id)===String(invId);});
   if(!inv){alert('Invoice not found.');return;}
   var due=getInvoiceDue(inv);
+  if(Math.abs(amount-due)>0.009&&!_cpDesc){alert('Please enter a Description. It is required when the paid amount is more or less than the due amount (or an item is returned).');return;}
+  closeModal();
   var remaining=Math.max(0,due-amount);
   inv.paid=(inv.paid||0)+amount;
-  inv.payHistory=(inv.payHistory||[]).concat([{date:_cpDate,amount:amount,mode:_cpMode,note:_cpNote}]);
+  inv.payHistory=(inv.payHistory||[]).concat([{date:_cpDate,amount:amount,mode:_cpMode,note:_cpNote,desc:_cpDesc}]);
   try{
     if(remaining<=0){
       inv.status='paid';
@@ -9538,6 +9672,7 @@ async function loadFromStorage(){
   state.expenseEntries = await safeGet('/api/expenses');
   state.notes          = await safeGet('/api/notes');
   state.advances       = await safeGet('/api/advances');
+  try{var _fsArr=await safeGet('/api/finsettings');state.finSettings=(_fsArr||[]).find(function(x){return String(x.id)==='opening';})||null;}catch(e){state.finSettings=null;}
   try{lifoAll();}catch(e){}
   console.log('Data loaded — staff:'+state.staff.length+' customers:'+state.customers.length+' products:'+state.products.length);
 }
