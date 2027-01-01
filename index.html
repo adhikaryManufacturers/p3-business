@@ -1011,7 +1011,6 @@ function showOpeningBalanceModal(){
     '<div class="form-group full"><label>Note</label><input type="text" id="ob-note" value="'+String(f.note||'').replace(/"/g,'&quot;')+'" placeholder="Optional"></div>'+
     '</div>',
     '<button class="btn btn-primary" onclick="saveOpeningBalance()">Save</button>'+
-    (f.startDate?'<button class="btn btn-ghost" style="color:var(--red-400)" onclick="clearOpeningBalance()">Remove fresh start</button>':'')+
     '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>');
 }
 window.showOpeningBalanceModal=showOpeningBalanceModal;
@@ -2184,22 +2183,23 @@ window.showOrderTimelineModal=function(orderId){
 };
 
 function renderDashboard(){
-  var totalVendorDue=state.vendors.reduce(function(s,v){return s+getVendorTotalDue(v.id);},0);
-  var _fs=state.finSettings||null;var _st=(_fs&&_fs.startDate)||'';
+  var totalVendorDue=(state.purchaseOrders||[]).filter(function(po){return po.status!=='paid'&&(po.date||'')>=_st;}).reduce(function(t,po){return t+getPODue(po);},0);
+  // Fresh start: the dashboard counts real data from the start date (default 1 Jan 2027) until you set another
+  var _fs=state.finSettings||{startDate:'2027-01-01',openingBalance:0,openingDues:0};var _st=_fs.startDate||'2027-01-01';
   var totalRevenue=getRevenueSince(_st);
-  var totalDue=getDuesSince(_st)+(_st?(parseFloat(_fs.openingDues)||0):0);
-  var _openBal=_st?(parseFloat(_fs.openingBalance)||0):0;
+  var totalDue=getDuesSince(_st)+(parseFloat(_fs.openingDues)||0);
+  var _openBal=parseFloat(_fs.openingBalance)||0;
   var _balInHand=_openBal+totalRevenue-getExpensesSince(_st);
-  var _openCards='<div class="metric" style="cursor:pointer;border:1.5px dashed var(--primary)" onclick="showOpeningBalanceModal()"><div class="metric-label">Opening Balance</div><div class="metric-value">'+(_st?fmt(_openBal):'Not set')+'</div><div class="metric-sub">'+(_st?'As on '+chDateFmt(_st):'Set a fresh start date')+'</div><div class="metric-sub" style="color:var(--primary);font-weight:600">&#9998; Set / change</div></div>'+
-    (_st?'<div class="metric green"><div class="metric-label">Balance in Hand</div><div class="metric-value">'+fmt(_balInHand)+'</div><div class="metric-sub">Opening + collected &minus; expenses</div><div class="metric-sub" style="color:var(--text3)">since '+chDateFmt(_st)+'</div></div>':'');
+  var _openCards='<div class="metric" style="cursor:pointer;border:1.5px dashed var(--primary)" onclick="showOpeningBalanceModal()"><div class="metric-label">Opening Balance</div><div class="metric-value">'+fmt(_openBal)+'</div><div class="metric-sub">As on '+chDateFmt(_st)+(state.finSettings?'':' (default)')+'</div><div class="metric-sub" style="color:var(--primary);font-weight:600">&#9998; Set / change</div></div>'+
+    ('<div class="metric green"><div class="metric-label">Balance in Hand</div><div class="metric-value">'+fmt(_balInHand)+'</div><div class="metric-sub">Opening + collected &minus; expenses</div><div class="metric-sub" style="color:var(--text3)">since '+chDateFmt(_st)+'</div></div>');
   var activeStaff=state.staff.filter(function(s){return s.active;}).length;
-  var pendingOrders=state.invoices.filter(function(i){return !i.delivered;}).length;
+  var pendingOrders=state.invoices.filter(function(i){return !i.delivered&&i.status!=='cancelled'&&(i.date||'')>=_st;}).length;
   var lowStock=state.products.filter(function(p){return p.stock<100;}).length;
   var recentInv=sortByCreatedDesc(state.invoices); // all invoices, newest first; the table paginates 5 rows per page
   return '<div class="section-title">Good morning 🌿</div><div class="section-sub">P3 Business Suite — Overview</div>'+
   '<div class="metrics">'+_openCards+
-  '<div class="metric green" style="cursor:pointer" onclick="navigate(\'invoices\')"><div class="metric-label">Total Revenue</div><div class="metric-value">'+fmt(totalRevenue)+'</div><div class="metric-sub">'+(_st?'Collected since '+chDateFmt(_st):'Collected from invoices')+'</div><div class="metric-sub" style="color:var(--primary);font-size:10px;margin-top:3px">Tap to view invoices &#8594;</div></div>'+
-  '<div class="metric red" style="cursor:pointer" onclick="navigate(\'customer-dues\')"><div class="metric-label">Outstanding Dues</div><div class="metric-value">'+fmt(totalDue)+'</div><div class="metric-sub">'+(_st?'From invoices since '+chDateFmt(_st)+((parseFloat(_fs.openingDues)||0)>0?' + opening dues':''):'From customers')+'</div><div class="metric-sub" style="color:var(--red-400);font-size:10px;margin-top:3px">Tap to view dues &#8594;</div></div>'+
+  '<div class="metric green" style="cursor:pointer" onclick="navigate(\'invoices\')"><div class="metric-label">Total Revenue</div><div class="metric-value">'+fmt(totalRevenue)+'</div><div class="metric-sub">'+'Collected since '+chDateFmt(_st)+'</div><div class="metric-sub" style="color:var(--primary);font-size:10px;margin-top:3px">Tap to view invoices &#8594;</div></div>'+
+  '<div class="metric red" style="cursor:pointer" onclick="navigate(\'customer-dues\')"><div class="metric-label">Outstanding Dues</div><div class="metric-value">'+fmt(totalDue)+'</div><div class="metric-sub">'+'From invoices since '+chDateFmt(_st)+((parseFloat(_fs.openingDues)||0)>0?' + opening dues':'')+'</div><div class="metric-sub" style="color:var(--red-400);font-size:10px;margin-top:3px">Tap to view dues &#8594;</div></div>'+
   '<div class="metric blue" style="cursor:pointer" onclick="navigate(\'staff-directory\')"><div class="metric-label">Active Staff</div><div class="metric-value">'+activeStaff+'</div><div class="metric-sub">Employees on roll</div><div class="metric-sub" style="color:#1a73e8;font-size:10px;margin-top:3px">Tap to view staff &#8594;</div></div>'+
   '<div class="metric amber" style="cursor:pointer" onclick="navigate(\'orders\')"><div class="metric-label">Pending Orders</div><div class="metric-value">'+pendingOrders+'</div><div class="metric-sub">Awaiting delivery</div><div class="metric-sub" style="color:var(--amber-400);font-size:10px;margin-top:3px">Tap to view orders &#8594;</div></div>'+
   '<div class="metric '+(lowStock>0?'red':'green')+'" style="cursor:pointer" onclick="state.dashStockTab=\'Low Stock\';state.dashStockPage=1;navigate(\'products\')"><div class="metric-label">Low Stock Items</div><div class="metric-value">'+lowStock+'</div><div class="metric-sub">Below 100 units</div><div class="metric-sub" style="color:'+(lowStock>0?'var(--red-400)':'var(--primary)')+';font-size:10px;margin-top:3px">Tap to view stock &#8594;</div></div>'+
