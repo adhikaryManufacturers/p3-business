@@ -955,6 +955,7 @@ function printReceipt(kind,id,widthMm){
       ((inv.advanceAmt||0)>0?line('Advance','-'+fmt(inv.advanceAmt)):'')+
       hr+line('GRAND TOTAL',fmt(getInvoiceGrand(inv)),true)+
       line('Paid',fmt(inv.paid||0))+line('Balance Due',fmt(getInvoiceDue(inv)),true);
+    if(!body) body='<div class="it">Carry forward</div><div class="sm">Balance brought forward'+(inv.prevFromInvoice?' from Invoice #'+esc(inv.prevFromInvoice):'')+'. No new items.</div>';
     fname='Invoice_'+inv.id;
   }
   var fs=widthMm<=58?10:11;
@@ -1030,6 +1031,15 @@ async function clearOpeningBalance(){
   catch(e){alert('Failed: '+e.message);}
 }
 window.clearOpeningBalance=clearOpeningBalance;
+// True when an invoice carries real product lines (carry-forward / balance-only invoices have none)
+function invoiceHasItems(inv){
+  if(!inv||inv.isCarryForward) return false;
+  return (inv.items||[]).some(function(it){
+    if(typeof it.desc==='string'&&it.desc.indexOf('__meta__')===0) return false;
+    return !!it.productId||(parseFloat(it.qty)||0)>0;
+  });
+}
+window.invoiceHasItems=invoiceHasItems;
 function sortDesc(arr,field){
   if(!field||field==='id') return sortByCreatedDesc(arr);
   return (arr||[]).slice().sort(function(a,b){
@@ -2193,7 +2203,7 @@ function renderDashboard(){
   var _openCards='<div class="metric" style="cursor:pointer;border:1.5px dashed var(--primary)" onclick="showOpeningBalanceModal()"><div class="metric-label">Opening Balance</div><div class="metric-value">'+fmt(_openBal)+'</div><div class="metric-sub">As on '+chDateFmt(_st)+(state.finSettings?'':' (default)')+'</div><div class="metric-sub" style="color:var(--primary);font-weight:600">&#9998; Set / change</div></div>'+
     ('<div class="metric green"><div class="metric-label">Balance in Hand</div><div class="metric-value">'+fmt(_balInHand)+'</div><div class="metric-sub">Opening + collected &minus; expenses</div><div class="metric-sub" style="color:var(--text3)">since '+chDateFmt(_st)+'</div></div>');
   var activeStaff=state.staff.filter(function(s){return s.active;}).length;
-  var pendingOrders=state.invoices.filter(function(i){return !i.delivered&&i.status!=='cancelled'&&(i.date||'')>=_st;}).length;
+  var pendingOrders=state.invoices.filter(function(i){return !i.delivered&&i.status!=='cancelled'&&(i.date||'')>=_st&&invoiceHasItems(decodeInvoice(i));}).length;
   var lowStock=state.products.filter(function(p){return p.stock<100;}).length;
   var recentInv=sortByCreatedDesc(state.invoices); // all invoices, newest first; the table paginates 5 rows per page
   return '<div class="section-title">Good morning 🌿</div><div class="section-sub">P3 Business Suite — Overview</div>'+
@@ -4330,12 +4340,8 @@ function buildInvoiceHTML(invId, forDownload, mode){
   var sourceInv=isCF&&inv.prevFromInvoice?state.invoices.find(function(i){return i.id===inv.prevFromInvoice;}):null;
   var styles=forDownload?'<style>body{font-family:Arial,sans-serif;padding:20px;max-width:760px;margin:0 auto;}table{width:100%;border-collapse:collapse;}th{background:#27500A;color:#fff;padding:8px 10px;text-align:left;font-size:12px;}td{padding:8px 10px;border-bottom:1px solid #eee;font-size:13px;}.parties{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px;}.party{background:#f5f5f0;padding:12px;border-radius:6px;}.party-lbl{font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#27500A;font-weight:700;margin-bottom:4px;}.words{font-size:11px;color:#888;font-style:italic;text-align:center;margin:12px 0;}.sigs{display:flex;justify-content:space-between;margin-top:24px;}.sig-line{width:120px;border-bottom:1px solid #333;margin-bottom:4px;}.cgen{text-align:center;font-size:10px;color:#aaa;font-style:italic;margin-top:8px;}</style>':'';
   var itemsHTML='';
-  if(isCF&&sourceInv&&sourceInv.items){
-    itemsHTML=sourceInv.items.map(function(item,i){
-      var p2=getProduct(item.productId);
-      var bqCF=item.billingQty!=null?item.billingQty:(item.qtyCount||item.qty||1);var blCF=item.billingLabel||(item.qtyUnit||'Pcs');
-      return '<tr style="opacity:0.65"><td>'+(i+1)+'</td><td><em>'+(item.desc||p2.name||'Items from Inv #'+sourceInv.id)+'</em> (ref)</td><td>'+(p2.hsn||'—')+'</td><td>'+bqCF+'</td><td>'+blCF+'</td><td>'+fmt(item.rate)+'</td><td style="font-weight:600">'+fmt(bqCF*item.rate)+'</td></tr>';
-    }).join('');
+  if(isCF){
+    itemsHTML='<tr><td colspan="7" style="text-align:center;padding:22px 10px;font-style:italic;color:#555">Carry forward &mdash; balance brought forward from Invoice #'+(inv.prevFromInvoice||'')+'. No new items in this invoice.</td></tr>';
   } else {
     itemsHTML=(inv.items||[]).map(function(item,i){
       var p2=getProduct(item.productId);
@@ -4501,7 +4507,7 @@ function _buildAndPrintInvoicePDF(invId, mode){
       '<td style="padding:8px 10px;border-bottom:1px solid #e8e8e8;text-align:right;'+stripe+'">'+fmt(bRate)+'/'+bLabel+'</td>'+
       '<td style="padding:8px 10px;border-bottom:1px solid #e8e8e8;text-align:right;font-weight:600;'+stripe+'">'+fmt(bAmt)+'</td>'+
       '</tr>';
-  }).join('') || '<tr><td colspan="7" style="text-align:center;color:#999;padding:20px">No items</td></tr>';
+  }).join('') || '<tr><td colspan="7" style="text-align:center;color:#555;padding:20px;font-style:italic">'+((inv.isCarryForward||(inv.prevOutstanding||0)>0)?'Carry forward &mdash; balance brought forward'+(inv.prevFromInvoice?' from Invoice #'+inv.prevFromInvoice:'')+'. No new items.':'No items')+'</td></tr>';
 
   /* ── recalculate sub using resolveItemBilling (always correct) ── */
   var pdfSub=(inv.items||[]).reduce(function(s,it){return s+resolveItemBilling(it).amt;},0);
@@ -5614,7 +5620,7 @@ function renderOrders(){
   '<div class="card"><div class="table-wrap"><table><thead><tr>'+
   '<th>Invoice #</th><th>Date</th><th>Customer</th><th>Delivery Due</th><th>Delivery Status</th><th>Total</th><th style="font-size:11px;white-space:nowrap">Created / Updated</th><th>Action</th>'+
   '</tr></thead><tbody>'+
-  (sortByCreatedDesc(state.invoices.filter(function(i){return i.status!=='cancelled';})).map(function(inv){
+  (sortByCreatedDesc(state.invoices.filter(function(i){return i.status!=='cancelled'&&invoiceHasItems(decodeInvoice(i));})).map(function(inv){
     // Same grand total as PDF: resolveItemBilling sum + prevOutstanding + customAmt
     var di=decodeInvoice(inv);
     var pdfSub=(di.items||[]).reduce(function(s,it){return s+resolveItemBilling(it).amt;},0);
