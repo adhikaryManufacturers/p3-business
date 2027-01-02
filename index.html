@@ -1040,6 +1040,17 @@ function invoiceHasItems(inv){
   });
 }
 window.invoiceHasItems=invoiceHasItems;
+// Follows carry-forward links (A -> B -> C) and returns the invoice that now holds the open balance.
+function getInvoiceChainEnd(inv){
+  var cur=inv,guard=0;
+  while(cur&&cur.cfInvoiceId&&guard<25){
+    var nx=state.invoices.find(function(i){return String(i.id)===String(cur.cfInvoiceId);});
+    if(!nx) break;
+    cur=nx;guard++;
+  }
+  return cur||inv;
+}
+window.getInvoiceChainEnd=getInvoiceChainEnd;
 function sortDesc(arr,field){
   if(!field||field==='id') return sortByCreatedDesc(arr);
   return (arr||[]).slice().sort(function(a,b){
@@ -4728,7 +4739,7 @@ function renderInvoices(){
         '<td>'+(prevAmt>0?'<span class="fc-amber fw600">'+fmt(prevAmt)+(inv.prevFromInvoice?' <span style="font-size:9px;font-weight:400">(from #'+inv.prevFromInvoice+')</span>':'')+'</span>':'—')+'</td>'+
         '<td class="fw600">'+(isCancelled?'<s style="color:var(--text3)">'+fmt(_grand)+'</s>':fmt(_grand))+'</td>'+
         '<td class="fc-green">'+fmt(inv.paid||0)+'</td>'+
-        '<td>'+(isCancelled?'—':due>0?'<span class="fc-red fw600">'+fmt(due)+'</span>':'<span class="badge badge-green">Cleared</span>')+'</td>'+
+        '<td>'+(isCancelled?'—':inv.cfInvoiceId?'<span class="badge badge-blue" style="font-size:10px">Balance moved to #'+getInvoiceChainEnd(inv).id+'</span>':due>0?'<span class="fc-red fw600">'+fmt(due)+'</span>':'<span class="badge badge-green">Cleared</span>')+'</td>'+
         '<td><span class="badge '+(isCancelled?'" style="background:#e24b4a;color:#fff':inv.status==='paid'?'badge-green':inv.paid>0?'badge-amber':'badge-red')+'">'+(isCancelled?'Cancelled':inv.status==='paid'?'Paid':inv.paid>0?'Partial':'Unpaid')+'</span></td>'+
         '<td style="font-size:11px;color:var(--text3);">'+fmtTS(inv.createdAt)+(inv.updatedAt?'<br><span style="font-size:10px">upd: </span>'+fmtTS(inv.updatedAt):'')+' </td>'+
         '<td><div class="gap-12" style="flex-wrap:wrap;align-items:center">'+
@@ -5637,7 +5648,7 @@ function renderOrders(){
       '<td style="font-size:11px;color:var(--text3);">'+fmtTS(inv.createdAt)+(inv.updatedAt?'<br><span style="font-size:10px">upd: </span>'+fmtTS(inv.updatedAt):'')+' </td>'+
       '<td><div class="gap-12">'+
         (!inv.delivered?'<button class="btn btn-primary btn-sm" onclick="showDeliveryModal(\''+inv.id+'\')">Mark Delivered</button>':'<button class="btn btn-secondary btn-sm" onclick="showInvoicePreview(\''+inv.id+'\')">View</button>'+
-          (getInvoiceDue(inv)>0?'<button class="btn btn-sm" style="background:#1a73e8;color:#fff" onclick="goRecordPayment(\''+inv.id+'\')">&#128176; Record Payment</button>':'<span class="badge badge-green">&#10003; Paid</span>'))+
+          (function(){var last=getInvoiceChainEnd(inv);var d=getInvoiceDue(last);var moved=String(last.id)!==String(inv.id);return d>0?'<button class="btn btn-sm" style="background:#1a73e8;color:#fff" onclick="goRecordPayment(\''+last.id+'\')">&#128176; Record Payment'+(moved?' (#'+last.id+')':'')+'</button>':'<span class="badge badge-green">&#10003; Paid</span>';})())+
       '</div></td></tr>';
   }).join('')||'<tr><td colspan="20" style="text-align:center;color:var(--text3);padding:20px;font-style:italic">No records found</td></tr>')
   +'</tbody></table></div></div>';
